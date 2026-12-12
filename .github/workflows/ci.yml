@@ -1,0 +1,143 @@
+name: CI
+
+on:
+    push:
+    pull_request:
+
+permissions:
+    contents: read
+
+jobs:
+    checks:
+        name: Lint, format, and tests
+        runs-on: ubuntu-latest
+
+        steps:
+            - name: Check out repository
+              uses: actions/checkout@v7
+
+            - name: Set up Python
+              uses: actions/setup-python@v7
+              with:
+                python-version: "3.11"
+
+            - name: Install development dependencies
+              run: python -m pip install -e ".[dev]"
+
+            - name: Check that no agent or Bedrock dependency is installed
+              run: |
+                python - <<'PY'
+                import importlib.util, sys
+                found = [m for m in ("langgraph", "langchain_core", "langsmith",
+                                     "ormsgpack", "pydantic", "aiosqlite", "sqlite_vec",
+                                     "langchain_aws", "boto3", "botocore")
+                         if importlib.util.find_spec(m)]
+                sys.exit(f"optional dependencies are installed: {found}" if found else 0)
+                PY
+
+            - name: Check lint and formatting
+              run: make check
+
+            - name: Run tests
+              run: make test
+
+            - name: Check that repeated demo runs publish identical output
+              run: |
+                python -m ai_cost_intelligence demo --output "$RUNNER_TEMP/demo-first"
+                python -m ai_cost_intelligence demo --output "$RUNNER_TEMP/demo-second"
+                diff -r "$RUNNER_TEMP/demo-first" "$RUNNER_TEMP/demo-second"
+                test "$(ls -A "$RUNNER_TEMP/demo-first" | tr '\n' ' ')" = "report.json report.md run-manifest.json "
+
+            - name: Run the demo from a non-editable install outside the repository
+              run: |
+                python -m venv "$RUNNER_TEMP/fresh"
+                "$RUNNER_TEMP/fresh/bin/python" -m pip install .
+                cd "$RUNNER_TEMP"
+                "$RUNNER_TEMP/fresh/bin/ai-cost-intelligence" demo --output installed-demo
+                diff -r "$RUNNER_TEMP/demo-first" installed-demo
+
+            - name: Inspect the installed demo with ask, which needs no optional package
+              run: |
+                cd "$RUNNER_TEMP"
+                ask="$RUNNER_TEMP/fresh/bin/ai-cost-intelligence ask --published installed-demo"
+                $ask --tool overview > tool.json
+                $ask --preview-data > preview.txt
+                grep -q '"tool": "overview"' tool.json
+                grep -q "This is an upper bound" preview.txt
+                status=0
+                $ask --model scripted:none.json --question "What is the variance?" 2> missing.txt || status=$?
+                test "$status" -eq 5
+                grep -qF 'python -m pip install -c constraints/agent.txt ".[agent]"' missing.txt
+                grep -q "not published on a package index" missing.txt
+                if grep -F "ai-cost-intelligence-aws[" missing.txt; then exit 1; fi
+                status=0
+                $ask --model bedrock:us.anthropic.claude-sonnet-4-6 --region us-east-1 --yes \
+                  --question "What is the variance?" 2> missing-bedrock.txt || status=$?
+                test "$status" -eq 5
+                grep -qF 'python -m pip install -c constraints/bedrock.txt ".[bedrock]"' missing-bedrock.txt
+                grep -q "not published on a package index" missing-bedrock.txt
+                if grep -F "ai-cost-intelligence-aws[" missing-bedrock.txt; then exit 1; fi
+
+    agent:
+        name: Agent graph with a scripted model, offline
+        runs-on: ubuntu-latest
+
+        steps:
+            - name: Check out repository
+              uses: actions/checkout@v7
+
+            - name: Set up Python
+              uses: actions/setup-python@v7
+              with:
+                python-version: "3.11"
+
+            - name: Install the agent dependencies at their tested versions
+              run: |
+                python -m pip install -c constraints/agent.txt -e ".[dev,agent]"
+                python -m pip check
+
+            - name: Check that no Bedrock dependency is installed
+              run: |
+                python - <<'PY'
+                import importlib.util, sys
+                found = [m for m in ("langchain_aws", "boto3", "botocore")
+                         if importlib.util.find_spec(m)]
+                sys.exit(f"Bedrock dependencies are installed: {found}" if found else 0)
+                PY
+
+            - name: Run every test, with the agent tests required
+              env:
+                REQUIRE_AGENT_TESTS: "1"
+              run: python -m pytest -rs
+
+    bedrock:
+        name: Bedrock adapter, stubbed, offline
+        runs-on: ubuntu-latest
+
+        steps:
+            - name: Check out repository
+              uses: actions/checkout@v7
+
+            - name: Set up Python
+              uses: actions/setup-python@v7
+              with:
+                python-version: "3.11"
+
+            - name: Install the Bedrock dependencies at their tested versions
+              run: |
+                python -m pip install -c constraints/bedrock.txt -e ".[dev,bedrock]"
+                python -m pip check
+
+            # Dummy credentials only, no instance metadata and no AWS configuration files.
+            # Every test also blocks and records sockets, name lookups and tracers, and
+            # answers each Bedrock request from a stub, so nothing is sent anywhere.
+            - name: Run every test, with the agent and Bedrock tests required
+              env:
+                REQUIRE_AGENT_TESTS: "1"
+                REQUIRE_BEDROCK_TESTS: "1"
+                AWS_ACCESS_KEY_ID: AKIATESTNOTAREALKEY0
+                AWS_SECRET_ACCESS_KEY: test-secret-that-must-never-be-printed
+                AWS_EC2_METADATA_DISABLED: "true"
+                AWS_CONFIG_FILE: /nonexistent/aws-config
+                AWS_SHARED_CREDENTIALS_FILE: /nonexistent/aws-credentials
+              run: python -m pytest -rs

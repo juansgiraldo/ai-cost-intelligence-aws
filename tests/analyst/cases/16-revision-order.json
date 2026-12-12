@@ -1,0 +1,121 @@
+{
+  "case": 16,
+  "name": "revision-order",
+  "source": "revisions-listed-out-of-order",
+  "question": "What changed since the first bill?",
+  "worksheets": [
+    "billing-differences.md W7",
+    "revisions-listed-out-of-order.md W4, W7"
+  ],
+  "calls": [
+    {
+      "tool": "revision_difference",
+      "arguments": {
+        "earlier": {
+          "revision": "cur-2026-10-provisional-1"
+        },
+        "later": {
+          "revision": "cur-2026-10-final"
+        }
+      },
+      "status": "ok",
+      "facts": [
+        {
+          "measure": "bill_total",
+          "subject": {
+            "revision": "cur-2026-10-provisional-1"
+          },
+          "value": "0.20",
+          "unit": "USD",
+          "basis": "billed_charge",
+          "origin": "billing-revision-difference-v1"
+        },
+        {
+          "measure": "bill_total",
+          "subject": {
+            "revision": "cur-2026-10-final"
+          },
+          "value": "0.60",
+          "unit": "USD",
+          "basis": "billed_charge",
+          "origin": "billing-revision-difference-v1"
+        },
+        {
+          "measure": "bill_difference",
+          "subject": {
+            "revision": "cur-2026-10-final"
+          },
+          "qualifier": {
+            "revision": "cur-2026-10-provisional-1"
+          },
+          "value": "0.40",
+          "unit": "USD",
+          "basis": "calculated_difference",
+          "origin": "billing-revision-difference-v1"
+        }
+      ]
+    },
+    {
+      "tool": "revision_difference",
+      "arguments": {},
+      "status": "ok",
+      "facts": [
+        {
+          "measure": "bill_difference",
+          "subject": {
+            "revision": "cur-2026-10-final"
+          },
+          "qualifier": {
+            "revision": "cur-2026-10-provisional-2"
+          },
+          "value": "0",
+          "unit": "USD",
+          "basis": "calculated_difference",
+          "origin": "billing-revision-difference-v1"
+        }
+      ]
+    },
+    {
+      "tool": "billing_history",
+      "arguments": {},
+      "status": "ok",
+      "row_order": {
+        "field": "revision",
+        "values": [
+          {
+            "revision": "cur-2026-10-provisional-1"
+          },
+          {
+            "revision": "cur-2026-10-provisional-2"
+          },
+          {
+            "revision": "cur-2026-10-final"
+          }
+        ]
+      }
+    },
+    {
+      "tool": "revision_difference",
+      "arguments": {
+        "earlier": {
+          "revision": "cur-2026-10-final"
+        },
+        "later": {
+          "revision": "cur-2026-10-provisional-1"
+        }
+      },
+      "status": "invalid_argument",
+      "reason": "wrong_order"
+    }
+  ],
+  "answer": {
+    "required_facts": [
+      "0.0",
+      "0.1",
+      "0.2"
+    ],
+    "must_not_claim": [
+      "An order taken from the manifest's listing"
+    ]
+  }
+}

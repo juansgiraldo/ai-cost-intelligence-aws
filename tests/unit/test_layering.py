@@ -1,0 +1,326 @@
+"""The parsers, scenario vocabulary and reconciliation never depend on the application workflow.
+
+The application layer loads and runs a scenario with the parsers, so a dependency from the
+parsers back to it would invert the layering. The analyst sits above the application and the
+reports: only the command line may import it, and it reaches no network library. Both checks
+follow imports transitively: the static one reads every import statement, including those
+inside functions and behind TYPE_CHECKING, and the runtime one imports the lower layers in a
+fresh interpreter.
+
+The package needs nothing beyond the standard library. Only the agent package may import the
+optional agent dependencies, and only the Bedrock adapter may import the AWS libraries, which
+are its only network libraries. Only the command line and the adapter import the agent, only
+the command line imports a provider, inside the command that needs it, and importing
+everything else loads none of the optional packages. The Bedrock configuration is checked
+with the standard library alone, so a bad configuration is refused without them.
+"""
+
+import ast
+import subprocess
+import sys
+from pathlib import Path
+
+import ai_cost_intelligence
+
+PACKAGE = "ai_cost_intelligence"
+SOURCE = Path(ai_cost_intelligence.__file__).parent
+
+LOWER_LAYERS = ("normalization", "scenario", "reconciliation")
+HIGHER_LAYERS = ("application", "reporting", "analyst", "cli")
+NETWORK_MODULES = frozenset(
+    [
+        "socket",
+        "ssl",
+        "http",
+        "urllib",
+        "requests",
+        "httpx",
+        "aiohttp",
+        "ftplib",
+        "smtplib",
+        "imaplib",
+        "poplib",
+        "telnetlib",
+        "xmlrpc",
+        "asyncio",
+        "websockets",
+        "anthropic",
+        "boto3",
+        "botocore",
+    ]
+)
+
+
+AGENT = "analyst/agent"
+AGENT_LIBRARIES = frozenset(["langgraph", "langchain_core", "langsmith", "ormsgpack", "pydantic"])
+PROVIDERS = "analyst/providers"
+BEDROCK_ADAPTER = "analyst/providers/bedrock.py"
+BEDROCK_LIBRARIES = frozenset(["langchain_aws", "boto3", "botocore"])
+BEDROCK_NETWORK = frozenset(["boto3", "botocore"])
+
+
+def _third_party(path: Path) -> list[str]:
+    """The top-level names of every module the file imports from outside the package."""
+    names = []
+    for node in ast.walk(ast.parse(path.read_text("utf-8"), filename=str(path))):
+        if isinstance(node, ast.Import):
+            names += [alias.name.split(".")[0] for alias in node.names]
+        elif isinstance(node, ast.ImportFrom) and not node.level and node.module:
+            names.append(node.module.split(".")[0])
+    return [n for n in names if n not in sys.stdlib_module_names and n != PACKAGE]
+
+
+def _in_agent(path: Path) -> bool:
+    return path.relative_to(SOURCE).as_posix().startswith(AGENT + "/")
+
+
+def _is_adapter(path: Path) -> bool:
+    return path.relative_to(SOURCE).as_posix() == BEDROCK_ADAPTER
+
+
+def _allowed(path: Path) -> frozenset[str]:
+    """The optional packages a module may import."""
+    if _in_agent(path):
+        return AGENT_LIBRARIES
+    if _is_adapter(path):
+        return AGENT_LIBRARIES | BEDROCK_LIBRARIES
+    return frozenset()
+
+
+def _module_path(module: str) -> Path | None:
+    relative = Path(*module.split(".")[1:])
+    for candidate in (SOURCE / relative / "__init__.py", SOURCE / relative.with_suffix(".py")):
+        if candidate.is_file():
+            return candidate
+    return None
+
+
+def _module_name(path: Path) -> str:
+    parts = path.relative_to(SOURCE).with_suffix("").parts
+    if parts[-1] == "__init__":
+        parts = parts[:-1]
+    return ".".join((PACKAGE, *parts))
+
+
+def _imports(module: str, path: Path) -> set[str]:
+    """Every package module the file imports, with each enclosing package it initializes."""
+    package = module if path.name == "__init__.py" else module.rpartition(".")[0]
+    found: set[str] = set()
+    for node in ast.walk(ast.parse(path.read_text("utf-8"), filename=str(path))):
+        names: list[str] = []
+        if isinstance(node, ast.Import):
+            names = [alias.name for alias in node.names]
+        elif isinstance(node, ast.ImportFrom):
+            base = node.module or ""
+            if node.level:
+                anchor = package.split(".")[: len(package.split(".")) - (node.level - 1)]
+                base = ".".join([*anchor, base] if base else anchor)
+            names = [base, *(f"{base}.{alias.name}" for alias in node.names)]
+        for name in names:
+            parts = name.split(".")
+            if parts[0] != PACKAGE:
+                continue
+            for end in range(2, len(parts) + 1):
+                prefix = ".".join(parts[:end])
+                if _module_path(prefix) is not None:
+                    found.add(prefix)
+    return found
+
+
+def _reachable(start: set[str]) -> dict[str, str]:
+    """Every module reachable from `start`, mapped to the module that first imported it."""
+    reached = {name: name for name in start}
+    pending = list(start)
+    while pending:
+        module = pending.pop()
+        path = _module_path(module)
+        assert path is not None, module
+        for imported in _imports(module, path):
+            if imported not in reached:
+                reached[imported] = module
+                pending.append(imported)
+    return reached
+
+
+def _lower_layer_modules() -> set[str]:
+    return {_module_name(path) for layer in LOWER_LAYERS for path in (SOURCE / layer).rglob("*.py")}
+
+
+def _chain(reached: dict[str, str], module: str) -> str:
+    chain = [module]
+    while reached[chain[-1]] != chain[-1]:
+        chain.append(reached[chain[-1]])
+    return " <- ".join(chain)
+
+
+def test_the_lower_layers_import_nothing_from_the_application_workflow() -> None:
+    start = _lower_layer_modules()
+    assert f"{PACKAGE}.normalization.parsers.cur" in start
+    assert f"{PACKAGE}.scenario.declarations" in start
+
+    reached = _reachable(start)
+    forbidden = sorted(module for module in reached if module.split(".")[1] in HIGHER_LAYERS)
+    assert not forbidden, "\n".join(_chain(reached, module) for module in forbidden)
+
+
+def test_importing_the_lower_layers_loads_no_application_module() -> None:
+    modules = sorted(_lower_layer_modules())
+    script = "\n".join(
+        [
+            "import importlib, sys",
+            *(f"importlib.import_module({name!r})" for name in modules),
+            f"higher = {HIGHER_LAYERS!r}",
+            "loaded = sorted(m for m in sys.modules",
+            f"    if m.startswith({PACKAGE + '.'!r}) and m.split('.')[1] in higher)",
+            "print('\\n'.join(loaded))",
+        ]
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", script], capture_output=True, text=True, check=False
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == ""
+
+
+def test_only_the_command_line_may_import_the_analyst() -> None:
+    importers = sorted(
+        f"{module} imports {imported}"
+        for path in SOURCE.rglob("*.py")
+        if (module := _module_name(path)).split(".")[1:2] not in (["analyst"], ["cli"])
+        for imported in _imports(module, path)
+        if imported.split(".")[1:2] == ["analyst"]
+    )
+    assert not importers, "\n".join(importers)
+
+
+def test_the_analyst_imports_no_network_library() -> None:
+    found = []
+    for path in sorted((SOURCE / "analyst").rglob("*.py")):
+        for node in ast.walk(ast.parse(path.read_text("utf-8"), filename=str(path))):
+            if isinstance(node, ast.Import):
+                names = [alias.name for alias in node.names]
+            elif isinstance(node, ast.ImportFrom) and not node.level and node.module:
+                names = [node.module]
+            else:
+                continue
+            allowed = BEDROCK_NETWORK if _is_adapter(path) else frozenset()
+            found += [
+                f"{path.name}: {n}"
+                for n in names
+                if n.split(".")[0] in NETWORK_MODULES and n.split(".")[0] not in allowed
+            ]
+    assert not found, "\n".join(found)
+
+
+def test_the_plain_analyst_modules_use_only_the_standard_library() -> None:
+    """Facts, tools, answers, limits, rendering, schemas, bounded JSON and the Bedrock
+    configuration need no optional package."""
+    plain = [
+        *(SOURCE / "analyst").glob("*.py"),
+        SOURCE / PROVIDERS / "__init__.py",
+        SOURCE / PROVIDERS / "bedrock_config.py",
+    ]
+    assert SOURCE / "analyst" / "bounded_json.py" in plain
+    found = []
+    for path in sorted(plain):
+        for node in ast.walk(ast.parse(path.read_text("utf-8"), filename=str(path))):
+            if isinstance(node, ast.Import):
+                names = [alias.name for alias in node.names]
+            elif isinstance(node, ast.ImportFrom) and not node.level and node.module:
+                names = [node.module]
+            else:
+                continue
+            found += [
+                f"{path.name}: {name}"
+                for name in names
+                if name.split(".")[0] not in sys.stdlib_module_names
+                and name.split(".")[0] != "ai_cost_intelligence"
+            ]
+    assert not found, "\n".join(found)
+
+
+def test_the_existing_commands_do_not_load_the_analyst() -> None:
+    script = "\n".join(
+        [
+            "import sys",
+            "from ai_cost_intelligence import cli",
+            f"print('\\n'.join(m for m in sys.modules if m.startswith({PACKAGE + '.analyst'!r})))",
+        ]
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", script], capture_output=True, text=True, check=False
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == ""
+
+
+def test_only_the_agent_and_the_adapter_import_an_optional_package() -> None:
+    found = [
+        f"{path.relative_to(SOURCE)}: {name}"
+        for path in sorted(SOURCE.rglob("*.py"))
+        for name in _third_party(path)
+        if name not in _allowed(path)
+    ]
+    assert not found, "\n".join(found)
+    agent = {n for path in (SOURCE / AGENT).rglob("*.py") for n in _third_party(path)}
+    assert agent == AGENT_LIBRARIES
+    assert BEDROCK_LIBRARIES <= set(_third_party(SOURCE / BEDROCK_ADAPTER))
+
+
+def test_only_the_command_line_and_the_adapter_import_the_agent() -> None:
+    importers = sorted(
+        f"{_module_name(path)} imports {imported}"
+        for path in SOURCE.rglob("*.py")
+        if not _in_agent(path) and not _is_adapter(path) and _module_name(path) != f"{PACKAGE}.cli"
+        for imported in _imports(_module_name(path), path)
+        if imported.startswith(f"{PACKAGE}.analyst.agent")
+    )
+    assert not importers, "\n".join(importers)
+
+
+def test_only_the_command_line_imports_a_provider() -> None:
+    """The agent works with any chat model it is given and never reaches for a provider."""
+    providers = f"{PACKAGE}.analyst.providers"
+    importers = sorted(
+        f"{module} imports {imported}"
+        for path in SOURCE.rglob("*.py")
+        if not (module := _module_name(path)).startswith(providers) and module != f"{PACKAGE}.cli"
+        for imported in _imports(module, path)
+        if imported.startswith(providers)
+    )
+    assert not importers, "\n".join(importers)
+
+
+def test_the_command_line_imports_the_analyst_only_inside_functions() -> None:
+    """Importing the command line loads no analyst module: `ask` imports them when it runs."""
+    tree = ast.parse((SOURCE / "cli.py").read_text("utf-8"))
+    top = [
+        node.module if isinstance(node, ast.ImportFrom) else alias.name
+        for node in tree.body
+        if isinstance(node, ast.Import | ast.ImportFrom)
+        for alias in ([None] if isinstance(node, ast.ImportFrom) else node.names)
+    ]
+    assert not [name for name in top if name and name.startswith(f"{PACKAGE}.analyst")]
+
+
+def test_importing_everything_but_the_agent_and_adapter_loads_no_optional_package() -> None:
+    modules = sorted(
+        _module_name(path)
+        for path in SOURCE.rglob("*.py")
+        if not _in_agent(path) and not _is_adapter(path)
+    )
+    assert f"{PACKAGE}.analyst.render" in modules and f"{PACKAGE}.cli" in modules
+    assert f"{PACKAGE}.analyst.providers.bedrock_config" in modules
+    script = "\n".join(
+        [
+            "import importlib, sys",
+            *(f"importlib.import_module({name!r})" for name in modules),
+            f"optional = {sorted(AGENT_LIBRARIES | BEDROCK_LIBRARIES)!r}",
+            "print('\\n'.join(sorted(m for m in sys.modules if m.split('.')[0] in optional)))",
+        ]
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", script], capture_output=True, text=True, check=False
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == ""

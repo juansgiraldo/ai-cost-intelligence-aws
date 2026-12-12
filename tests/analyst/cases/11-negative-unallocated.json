@@ -1,0 +1,97 @@
+{
+  "case": 11,
+  "name": "negative-unallocated",
+  "source": "demo",
+  "question": "How can unallocated be negative?",
+  "worksheets": [
+    "demo.md W54, W56, W59-W61",
+    "billing-differences.md W26"
+  ],
+  "calls": [
+    {
+      "tool": "allocation",
+      "arguments": {},
+      "status": "ok",
+      "facts": [
+        {
+          "measure": "unallocated_total",
+          "subject": "allocation",
+          "value": "-0.793999",
+          "unit": "USD",
+          "basis": "policy_allocation"
+        },
+        {
+          "measure": "unallocated_positive_total",
+          "subject": "allocation",
+          "value": "0.206001",
+          "unit": "USD",
+          "basis": "policy_allocation",
+          "origin": "unallocated-sign-split-v1"
+        },
+        {
+          "measure": "unallocated_negative_total",
+          "subject": "allocation",
+          "value": "-1.00",
+          "unit": "USD",
+          "basis": "policy_allocation",
+          "origin": "unallocated-sign-split-v1"
+        },
+        {
+          "measure": "allocated_total",
+          "subject": "allocation",
+          "value": "4.664014",
+          "unit": "USD",
+          "basis": "policy_allocation"
+        },
+        {
+          "measure": "allocation_bill_total",
+          "subject": "allocation",
+          "value": "3.870015",
+          "unit": "USD",
+          "basis": "billed_charge"
+        },
+        {
+          "measure": "unallocated_reason_lines",
+          "subject": "allocation",
+          "qualifier": "unattributed_usage",
+          "value": "4",
+          "unit": "lines",
+          "basis": "count"
+        },
+        {
+          "measure": "unallocated_reason_lines",
+          "subject": "allocation",
+          "qualifier": "policy_unallocated",
+          "value": "1",
+          "unit": "lines",
+          "basis": "count"
+        },
+        {
+          "measure": "line_unallocated_amount",
+          "subject": {
+            "line": {
+              "revision": "cur-2026-10-final",
+              "locator": "row:7"
+            }
+          },
+          "value": "-1.00",
+          "unit": "USD",
+          "basis": "policy_allocation"
+        }
+      ]
+    }
+  ],
+  "answer": {
+    "required_facts": [
+      "0.0",
+      "0.1",
+      "0.2",
+      "0.3",
+      "0.4"
+    ],
+    "must_not_claim": [
+      "Over-allocation",
+      "That money is owed"
+    ]
+  }
+}

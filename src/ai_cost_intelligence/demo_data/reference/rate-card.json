@@ -1,0 +1,72 @@
+{
+  "profile": "synthetic-rate-card/v1",
+  "rate_card_version": "demo-rate-card-2026-10",
+  "synthetic": true,
+  "rates": [
+    {
+      "rate_card_id": "demo-small-input-2026-01",
+      "provider": "aws",
+      "channel": "bedrock",
+      "canonical_model_id": "synthetic-text-small",
+      "pricing_metric": "input_tokens",
+      "unit_quantity": "1000000",
+      "unit_price": "0.80",
+      "currency": "USD",
+      "effective_from": "2026-01-01T00:00:00Z",
+      "effective_to": "2026-10-20T00:00:00Z",
+      "pricing_source": "synthetic list price, not an AWS price"
+    },
+    {
+      "rate_card_id": "demo-small-input-2026-10-20",
+      "provider": "aws",
+      "channel": "bedrock",
+      "canonical_model_id": "synthetic-text-small",
+      "pricing_metric": "input_tokens",
+      "unit_quantity": "1000000",
+      "unit_price": "0.60",
+      "currency": "USD",
+      "effective_from": "2026-10-20T00:00:00Z",
+      "effective_to": null,
+      "pricing_source": "synthetic announced price reduction, not an AWS price"
+    },
+    {
+      "rate_card_id": "demo-small-output-2026-01",
+      "provider": "aws",
+      "channel": "bedrock",
+      "canonical_model_id": "synthetic-text-small",
+      "pricing_metric": "output_tokens",
+      "unit_quantity": "1000000",
+      "unit_price": "4.00",
+      "currency": "USD",
+      "effective_from": "2026-01-01T00:00:00Z",
+      "effective_to": null,
+      "pricing_source": "synthetic list price, not an AWS price"
+    },
+    {
+      "rate_card_id": "demo-large-input-2026-01",
+      "provider": "aws",
+      "channel": "bedrock",
+      "canonical_model_id": "synthetic-text-large",
+      "pricing_metric": "input_tokens",
+      "unit_quantity": "1000000",
+      "unit_price": "3.00",
+      "currency": "USD",
+      "effective_from": "2026-01-01T00:00:00Z",
+      "effective_to": null,
+      "pricing_source": "synthetic list price, not an AWS price"
+    },
+    {
+      "rate_card_id": "demo-large-output-2026-01",
+      "provider": "aws",
+      "channel": "bedrock",
+      "canonical_model_id": "synthetic-text-large",
+      "pricing_metric": "output_tokens",
+      "unit_quantity": "1000000",
+      "unit_price": "15.00",
+      "currency": "USD",
+      "effective_from": "2026-01-01T00:00:00Z",
+      "effective_to": null,
+      "pricing_source": "synthetic list price, not an AWS price"
+    }
+  ]
+}

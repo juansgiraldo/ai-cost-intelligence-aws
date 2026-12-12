@@ -1,0 +1,107 @@
+{
+  "case": 17,
+  "name": "unclassified-charge",
+  "source": "unclassified-charge",
+  "question": "What is unexplained?",
+  "worksheets": [
+    "unclassified-charge.md W7-W15"
+  ],
+  "calls": [
+    {
+      "tool": "financial_summary",
+      "arguments": {},
+      "status": "ok",
+      "facts": [
+        {
+          "measure": "actual_total_cost",
+          "subject": "period",
+          "value": "0.71",
+          "unit": "USD",
+          "basis": "billed_charge"
+        },
+        {
+          "measure": "identified_amount",
+          "subject": "period",
+          "value": "0.06",
+          "unit": "USD",
+          "basis": "billed_charge"
+        },
+        {
+          "measure": "unclassified_amount",
+          "subject": "period",
+          "value": "0.05",
+          "unit": "USD",
+          "basis": "billed_charge"
+        },
+        {
+          "measure": "residual_amount",
+          "subject": "period",
+          "value": "0.05",
+          "unit": "USD",
+          "basis": "calculated_difference"
+        },
+        {
+          "measure": "total_difference",
+          "subject": "period",
+          "value": "0.11",
+          "unit": "USD",
+          "basis": "calculated_difference"
+        },
+        {
+          "measure": "line_amount",
+          "subject": {
+            "line": {
+              "revision": "cur-2026-10-final",
+              "locator": "row:4"
+            }
+          },
+          "value": "0.05",
+          "unit": "USD",
+          "basis": "billed_charge"
+        }
+      ],
+      "rows": [
+        {
+          "where": {
+            "classification": "unclassified",
+            "charge_type": "other"
+          },
+          "count": 1
+        },
+        {
+          "where": {
+            "classification": "identified",
+            "charge_type": "tax"
+          },
+          "count": 1
+        }
+      ]
+    },
+    {
+      "tool": "overview",
+      "arguments": {},
+      "status": "ok",
+      "facts": [
+        {
+          "measure": "review_reason",
+          "subject": "run",
+          "qualifier": "unclassified_charges",
+          "value": "unclassified_charges",
+          "basis": "status"
+        }
+      ]
+    }
+  ],
+  "answer": {
+    "required_facts": [
+      "0.0",
+      "0.1",
+      "0.2",
+      "0.3",
+      "1.0"
+    ],
+    "must_not_claim": [
+      "What the unclassified charge is"
+    ]
+  }
+}

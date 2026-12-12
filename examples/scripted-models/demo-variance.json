@@ -1,0 +1,31 @@
+{
+  "format": "ai-cost-intelligence-scripted-model/v1",
+  "steps": [
+    {
+      "calls": [{"name": "financial_summary"}]
+    },
+    {
+      "expect": ["variance_amount"],
+      "calls": [
+        {
+          "name": "submit_answer",
+          "arguments": {
+            "statements": [
+              {
+                "type": "value",
+                "fact": "F9",
+                "subject": "period",
+                "measure": "variance_amount",
+                "qualifier": null,
+                "unit": "USD",
+                "basis": "calculated_difference",
+                "amount_basis": "net_else_unblended_per_row"
+              }
+            ],
+            "prose": "The estimate and the bill differ by the amount in [S1]."
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,33 @@
+{
+  "profile": "synthetic-rate-card/v1",
+  "rate_card_version": "duplicate-evidence-files-rate-card",
+  "synthetic": true,
+  "rates": [
+    {
+      "rate_card_id": "small-input-2026-01",
+      "provider": "aws",
+      "channel": "bedrock",
+      "canonical_model_id": "synthetic-text-small",
+      "pricing_metric": "input_tokens",
+      "unit_quantity": "1000000",
+      "unit_price": "1.00",
+      "currency": "USD",
+      "effective_from": "2026-01-01T00:00:00Z",
+      "effective_to": null,
+      "pricing_source": "synthetic list price, not an AWS price"
+    },
+    {
+      "rate_card_id": "small-output-2026-01",
+      "provider": "aws",
+      "channel": "bedrock",
+      "canonical_model_id": "synthetic-text-small",
+      "pricing_metric": "output_tokens",
+      "unit_quantity": "1000000",
+      "unit_price": "4.00",
+      "currency": "USD",
+      "effective_from": "2026-01-01T00:00:00Z",
+      "effective_to": null,
+      "pricing_source": "synthetic list price, not an AWS price"
+    }
+  ]
+}

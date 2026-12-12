@@ -1,0 +1,18 @@
+{
+  "profile": "synthetic-allocation-policy/v1",
+  "allocation_policy_id": "demo-allocation-2026-10",
+  "synthetic": true,
+  "monetary_unit": "0.000001",
+  "default_method": "unallocated",
+  "rules": [
+    {
+      "charge_type": "variable_usage",
+      "method": "pooled_estimated_cost_share"
+    },
+    {
+      "charge_type": "fee",
+      "method": "direct_by_tag",
+      "tag_keys": ["user_application"]
+    }
+  ]
+}

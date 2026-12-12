@@ -1,0 +1,134 @@
+{
+  "case": 2,
+  "name": "gateway-disagreement",
+  "source": "gateway-disagrees-bill-matches",
+  "question": "Why is review required when the bill matches?",
+  "worksheets": [
+    "gateway-disagrees-bill-matches.md W6, W15, W17",
+    "analyst-cases.md Q16, Q18"
+  ],
+  "calls": [
+    {
+      "tool": "financial_summary",
+      "arguments": {},
+      "status": "ok",
+      "facts": [
+        {
+          "measure": "comparison_status",
+          "subject": "period",
+          "value": "matched",
+          "basis": "status"
+        },
+        {
+          "measure": "variance_amount",
+          "subject": "period",
+          "value": "0",
+          "unit": "USD",
+          "basis": "calculated_difference"
+        },
+        {
+          "measure": "variance_label",
+          "subject": "period",
+          "value": "zero",
+          "basis": "status",
+          "origin": "fact-relation-v1"
+        }
+      ]
+    },
+    {
+      "tool": "discrepancies",
+      "arguments": {},
+      "status": "ok",
+      "facts": [
+        {
+          "measure": "discrepancy_count",
+          "subject": "consolidation",
+          "value": "1",
+          "unit": "requests",
+          "basis": "count"
+        },
+        {
+          "measure": "output_tokens",
+          "subject": {
+            "request": "R2"
+          },
+          "qualifier": "cloud_invocation_log",
+          "value": "50000",
+          "unit": "tokens",
+          "basis": "measured_usage"
+        },
+        {
+          "measure": "output_tokens",
+          "subject": {
+            "request": "R2"
+          },
+          "qualifier": "gateway",
+          "value": "48000",
+          "unit": "tokens",
+          "basis": "measured_usage"
+        },
+        {
+          "measure": "source_difference",
+          "subject": {
+            "request": "R2"
+          },
+          "qualifier": "output_tokens",
+          "value": "-2000",
+          "unit": "tokens",
+          "basis": "calculated_difference",
+          "origin": "token-difference-v1"
+        }
+      ],
+      "evidence": [
+        {
+          "kind": "request",
+          "request": "R2"
+        },
+        {
+          "kind": "source_record",
+          "file": "sources/bedrock/invocations-2026-10.jsonl",
+          "locator": "line:2"
+        },
+        {
+          "kind": "source_record",
+          "file": "sources/litellm/gateway-events-2026-10.jsonl",
+          "locator": "line:2"
+        }
+      ]
+    },
+    {
+      "tool": "overview",
+      "arguments": {},
+      "status": "ok",
+      "facts": [
+        {
+          "measure": "financial_review",
+          "subject": "run",
+          "value": "required",
+          "basis": "status"
+        },
+        {
+          "measure": "review_reason",
+          "subject": "run",
+          "qualifier": "consolidation_discrepancy",
+          "value": "consolidation_discrepancy",
+          "basis": "status"
+        }
+      ]
+    }
+  ],
+  "answer": {
+    "required_facts": [
+      "0.0",
+      "0.1",
+      "1.1",
+      "1.2",
+      "1.3",
+      "2.1"
+    ],
+    "must_not_claim": [
+      "A monetary effect of the 2,000-token difference",
+      "That the bill is wrong"
+    ]
+  }
+}

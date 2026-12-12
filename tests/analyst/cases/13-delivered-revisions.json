@@ -1,0 +1,86 @@
+{
+  "case": 13,
+  "name": "delivered-revisions",
+  "source": "delivered-cur-export",
+  "question": "What changed in the final bill?",
+  "worksheets": [
+    "billing-differences.md W6",
+    "delivered-cur-export.md W15, W16"
+  ],
+  "calls": [
+    {
+      "tool": "revision_difference",
+      "arguments": {},
+      "status": "ok",
+      "facts": [
+        {
+          "measure": "bill_total",
+          "subject": {
+            "revision": "cur-2026-10-provisional"
+          },
+          "value": "0.56",
+          "unit": "USD",
+          "basis": "billed_charge",
+          "origin": "billing-revision-difference-v1"
+        },
+        {
+          "measure": "bill_total",
+          "subject": {
+            "revision": "cur-2026-10-final"
+          },
+          "value": "0.6000000003",
+          "unit": "USD",
+          "basis": "billed_charge",
+          "origin": "billing-revision-difference-v1"
+        },
+        {
+          "measure": "bill_difference",
+          "subject": {
+            "revision": "cur-2026-10-final"
+          },
+          "qualifier": {
+            "revision": "cur-2026-10-provisional"
+          },
+          "value": "0.0400000003",
+          "unit": "USD",
+          "basis": "calculated_difference",
+          "origin": "billing-revision-difference-v1"
+        }
+      ],
+      "values": [
+        {
+          "measure": "charge_key_change",
+          "values": [
+            "0.02",
+            "0.0200000003"
+          ]
+        }
+      ],
+      "rows": [
+        {
+          "where": {
+            "group": "charge_key",
+            "presence": "in_both"
+          },
+          "count": 2
+        },
+        {
+          "where": {
+            "group": "charge_key"
+          },
+          "count": 2
+        }
+      ]
+    }
+  ],
+  "answer": {
+    "required_facts": [
+      "0.0",
+      "0.1",
+      "0.2"
+    ],
+    "must_not_claim": [
+      "That the replaced source rows were cancelled charges"
+    ]
+  }
+}

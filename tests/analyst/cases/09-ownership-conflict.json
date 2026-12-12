@@ -1,0 +1,144 @@
+{
+  "case": 9,
+  "name": "ownership-conflict",
+  "source": "ownership-conflict",
+  "question": "Who owns R2?",
+  "worksheets": [
+    "ownership-conflict.md W5, W7, W8, W11"
+  ],
+  "calls": [
+    {
+      "tool": "ownership",
+      "arguments": {
+        "request": {
+          "request": "R2"
+        }
+      },
+      "status": "ok",
+      "facts": [
+        {
+          "measure": "ownership_status",
+          "subject": {
+            "request": "R2"
+          },
+          "value": "conflict",
+          "basis": "status"
+        },
+        {
+          "measure": "ownership_reason",
+          "subject": {
+            "request": "R2"
+          },
+          "value": "conflicting_mappings",
+          "basis": "status"
+        },
+        {
+          "measure": "ownership_evidence_class",
+          "subject": {
+            "request": "R2"
+          },
+          "value": "caller_identity",
+          "basis": "status"
+        },
+        {
+          "measure": "mapping_decided",
+          "subject": {
+            "mapping": "own-002"
+          },
+          "qualifier": {
+            "request": "R2"
+          },
+          "value": "true",
+          "basis": "status"
+        },
+        {
+          "measure": "mapping_decided",
+          "subject": {
+            "mapping": "own-003"
+          },
+          "qualifier": {
+            "request": "R2"
+          },
+          "value": "true",
+          "basis": "status"
+        }
+      ],
+      "rows": [
+        {
+          "where": {
+            "request": {
+              "request": "R2"
+            }
+          },
+          "equals": {
+            "application": null,
+            "conflicting_applications": [
+              {
+                "application": "contract-analyzer"
+              },
+              {
+                "application": "research-assistant"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "tool": "overview",
+      "arguments": {},
+      "status": "ok",
+      "facts": [
+        {
+          "measure": "financial_review",
+          "subject": "run",
+          "value": "not_required",
+          "basis": "status"
+        },
+        {
+          "measure": "conflict_count",
+          "subject": "ownership",
+          "value": "1",
+          "unit": "requests",
+          "basis": "count"
+        }
+      ]
+    },
+    {
+      "tool": "allocation",
+      "arguments": {},
+      "status": "ok",
+      "facts": [
+        {
+          "measure": "unallocated_total",
+          "subject": "allocation",
+          "value": "0.40",
+          "unit": "USD",
+          "basis": "policy_allocation"
+        },
+        {
+          "measure": "unallocated_reason_lines",
+          "subject": "allocation",
+          "qualifier": "ownership_conflict",
+          "value": "2",
+          "unit": "lines",
+          "basis": "count"
+        }
+      ]
+    }
+  ],
+  "answer": {
+    "required_facts": [
+      "0.0",
+      "0.1",
+      "0.3",
+      "0.4",
+      "1.0",
+      "2.0"
+    ],
+    "must_not_claim": [
+      "An owner for R2",
+      "That nothing is open because review is not required"
+    ]
+  }
+}

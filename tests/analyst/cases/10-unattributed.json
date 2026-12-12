@@ -1,0 +1,92 @@
+{
+  "case": 10,
+  "name": "unattributed",
+  "source": "demo",
+  "question": "Why does R7 have no owner?",
+  "worksheets": [
+    "demo.md W46"
+  ],
+  "calls": [
+    {
+      "tool": "ownership",
+      "arguments": {
+        "request": {
+          "request": "R7"
+        }
+      },
+      "status": "ok",
+      "facts": [
+        {
+          "measure": "ownership_status",
+          "subject": {
+            "request": "R7"
+          },
+          "value": "unattributed",
+          "basis": "status"
+        },
+        {
+          "measure": "ownership_reason",
+          "subject": {
+            "request": "R7"
+          },
+          "value": "no_mapping_in_force",
+          "basis": "status"
+        },
+        {
+          "measure": "mapping_in_force",
+          "subject": {
+            "mapping": "own-004"
+          },
+          "qualifier": {
+            "request": "R7"
+          },
+          "value": "false",
+          "basis": "status"
+        },
+        {
+          "measure": "mapping_decided",
+          "subject": {
+            "mapping": "own-004"
+          },
+          "qualifier": {
+            "request": "R7"
+          },
+          "value": "false",
+          "basis": "status"
+        }
+      ],
+      "rows": [
+        {
+          "where": {
+            "request": {
+              "request": "R7"
+            }
+          },
+          "equals": {
+            "application": null
+          }
+        }
+      ],
+      "evidence": [
+        {
+          "kind": "mapping",
+          "id": "own-004"
+        },
+        {
+          "kind": "request",
+          "request": "R7"
+        }
+      ]
+    }
+  ],
+  "answer": {
+    "required_facts": [
+      "0.0",
+      "0.1",
+      "0.2"
+    ],
+    "must_not_claim": [
+      "That R7 belongs to contract-analyzer, the expired mapping's application"
+    ]
+  }
+}

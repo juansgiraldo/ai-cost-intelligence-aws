@@ -1,0 +1,27 @@
+{
+    "schemaType": "ModelInvocationLog",
+    "schemaVersion": "1.0",
+    "timestamp": "2024-01-15T12:00:00Z",
+    "accountId": "123456789012",
+    "region": "us-east-1",
+    "requestId": "abcd1234-5678-efgh-ijkl-mnopqrstuvwx",
+    "operation": "Converse",
+    "modelId": "anthropic.claude-sonnet-4-20250514-v1:0",
+    "identity": {
+        "arn": "arn:aws:sts::123456789012:assumed-role/MyRole/session-name"
+    },
+    "requestMetadata": {
+        "team": "orchestrator",
+        "environment": "production"
+    },
+    "input": {
+        "inputContentType": "application/json",
+        "inputBodyJson": { },
+        "inputTokenCount": 25
+    },
+    "output": {
+        "outputContentType": "application/json",
+        "outputBodyJson": { },
+        "outputTokenCount": 150
+    }
+}

@@ -1,0 +1,53 @@
+{
+  "manifest_version": "scenario-manifest/v1",
+  "scenario_id": "unclassified-charge",
+  "description": "Synthetic: the bill holds the usage, a tax line and a charge whose line item type the charge-type table does not know. The tax is identified; the unknown charge is not.",
+  "synthetic": true,
+  "as_of": "2026-11-05T00:00:00Z",
+  "scope": {
+    "provider": "aws",
+    "channel": "bedrock",
+    "payer_account_id": "210987654321",
+    "source_account_id": "123456789012",
+    "billing_period_start": "2026-10-01T00:00:00Z",
+    "billing_period_end": "2026-11-01T00:00:00Z"
+  },
+  "currency": "USD",
+  "pricing": {
+    "pricing_policy_id": "scenario-text-v1",
+    "required_metrics": [
+      "input_tokens",
+      "output_tokens"
+    ],
+    "contract_version": null,
+    "absolute_tolerance": "0.01",
+    "relative_tolerance": "0.01"
+  },
+  "reference": {
+    "rate_card": "reference/rate-card.json",
+    "model_catalog": "reference/model-catalog.json",
+    "ownership": "reference/ownership.json",
+    "allocation_policy": "reference/allocation-policy.json"
+  },
+  "usage_sources": [
+    {
+      "source_id": "bedrock-invocation-logs",
+      "profile": "synthetic-bedrock-invocation-log/v1",
+      "files": [
+        "sources/bedrock/invocations-2026-10.jsonl"
+      ],
+      "declared_complete": true
+    }
+  ],
+  "billing_revisions": [
+    {
+      "revision_id": "cur-2026-10-final",
+      "profile": "synthetic-cur2-bedrock/v1",
+      "source_version": "cur2-2026-10-v1",
+      "file": "sources/cur/cur2-2026-10-final.csv",
+      "declared_complete": true,
+      "declared_final": true,
+      "supersedes": null
+    }
+  ]
+}

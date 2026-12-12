@@ -1,0 +1,658 @@
+[
+  {
+    "team_id": "92a05e69-de68-4648-b1c1-a0f5ae648545",
+    "team_metadata": {
+      "application_id": "team-set-app",
+      "cost_center": "cc-apps"
+    }
+  },
+  {
+    "case": "1 retries",
+    "credential": "plain",
+    "http_status": 200,
+    "model_requested": "claude-haiku",
+    "payloads": [
+      {
+        "api_base": "http://127.0.0.1:18431/model/anthropic.claude-3-haiku-20240307-v1%3A0/converse",
+        "call_id_matches_sent": true,
+        "callback": "failure",
+        "completion_tokens": 0,
+        "error_class": "RateLimitError",
+        "litellm_call_id": "0fecb91e-bf10-4693-a022-f0266bf19b39",
+        "model": "bedrock/anthropic.claude-3-haiku-20240307-v1:0",
+        "model_group": "claude-haiku",
+        "model_id": "77c237f3bce74be09799fb97fa0e756ced7f1cf9720f24e474e27d2183843eb5",
+        "prompt_tokens": 0,
+        "provider_request_id": "a38b2622-ae68-4b65-b7c0-c1c10a864619",
+        "requester_metadata": {
+          "used_client_oauth_token": false
+        },
+        "retry_counters": {
+          "x-litellm-attempted-fallbacks": null,
+          "x-litellm-attempted-retries": null
+        },
+        "status": "failure",
+        "user_api_key_alias": "plain",
+        "user_api_key_auth_metadata": {
+          "application_id": "plain-key-app"
+        },
+        "user_api_key_team_id": null
+      },
+      {
+        "api_base": "http://127.0.0.1:18431/model/anthropic.claude-3-haiku-20240307-v1%3A0/converse",
+        "call_id_matches_sent": true,
+        "callback": "success",
+        "completion_tokens": 32,
+        "error_class": null,
+        "litellm_call_id": "0fecb91e-bf10-4693-a022-f0266bf19b39",
+        "model": "bedrock/anthropic.claude-3-haiku-20240307-v1:0",
+        "model_group": "claude-haiku",
+        "model_id": "77c237f3bce74be09799fb97fa0e756ced7f1cf9720f24e474e27d2183843eb5",
+        "prompt_tokens": 150,
+        "provider_request_id": "e6990ecf-aea7-4523-9f95-0295b872dfb6",
+        "requester_metadata": {
+          "used_client_oauth_token": false
+        },
+        "retry_counters": {
+          "x-litellm-attempted-fallbacks": 0,
+          "x-litellm-attempted-retries": 2
+        },
+        "status": "success",
+        "user_api_key_alias": "plain",
+        "user_api_key_auth_metadata": {
+          "application_id": "plain-key-app"
+        },
+        "user_api_key_team_id": null
+      }
+    ],
+    "provider_attempts": [
+      {
+        "flaky_tag": "a",
+        "path": "/model/anthropic.claude-3-haiku-20240307-v1%3A0/converse",
+        "request_id": "a38b2622-ae68-4b65-b7c0-c1c10a864619",
+        "sigv4_region": "us-east-1",
+        "status": 429
+      },
+      {
+        "flaky_tag": "a",
+        "path": "/model/anthropic.claude-3-haiku-20240307-v1%3A0/converse",
+        "request_id": "1a6876a7-d23d-486c-967c-b8a0ff41bd09",
+        "sigv4_region": "us-east-1",
+        "status": 429
+      },
+      {
+        "flaky_tag": "a",
+        "path": "/model/anthropic.claude-3-haiku-20240307-v1%3A0/converse",
+        "request_id": "e6990ecf-aea7-4523-9f95-0295b872dfb6",
+        "sigv4_region": "us-east-1",
+        "status": 200
+      }
+    ],
+    "request": "retry-then-success",
+    "response_headers": {
+      "x-litellm-attempted-fallbacks": "0",
+      "x-litellm-attempted-retries": "2",
+      "x-litellm-call-id": "0fecb91e-bf10-4693-a022-f0266bf19b39",
+      "x-litellm-callback-duration-ms": "0.0",
+      "x-litellm-max-retries": "2",
+      "x-litellm-model-group": "claude-haiku",
+      "x-litellm-model-id": "77c237f3bce74be09799fb97fa0e756ced7f1cf9720f24e474e27d2183843eb5",
+      "x-litellm-model-name": "bedrock/anthropic.claude-3-haiku-20240307-v1:0",
+      "x-litellm-overhead-duration-ms": "2501.04",
+      "x-litellm-response-duration-ms": "2509.8578929901123",
+      "x-litellm-version": "1.111.1"
+    },
+    "sent_call_id": "0fecb91e-bf10-4693-a022-f0266bf19b39"
+  },
+  {
+    "case": "1 retries",
+    "credential": "plain",
+    "http_status": 429,
+    "model_requested": "claude-haiku",
+    "payloads": [
+      {
+        "api_base": "http://127.0.0.1:18431/model/anthropic.claude-3-haiku-20240307-v1%3A0/converse",
+        "call_id_matches_sent": true,
+        "callback": "failure",
+        "completion_tokens": 0,
+        "error_class": "RateLimitError",
+        "litellm_call_id": "19299d09-e772-45e3-8efe-e3173320acc9",
+        "model": "bedrock/anthropic.claude-3-haiku-20240307-v1:0",
+        "model_group": "claude-haiku",
+        "model_id": "77c237f3bce74be09799fb97fa0e756ced7f1cf9720f24e474e27d2183843eb5",
+        "prompt_tokens": 0,
+        "provider_request_id": "de0feecf-8a21-46d2-b56a-41866b99f6ff",
+        "requester_metadata": {
+          "used_client_oauth_token": false
+        },
+        "retry_counters": {
+          "x-litellm-attempted-fallbacks": null,
+          "x-litellm-attempted-retries": null
+        },
+        "status": "failure",
+        "user_api_key_alias": "plain",
+        "user_api_key_auth_metadata": {
+          "application_id": "plain-key-app"
+        },
+        "user_api_key_team_id": null
+      }
+    ],
+    "provider_attempts": [
+      {
+        "flaky_tag": null,
+        "path": "/model/anthropic.claude-3-haiku-20240307-v1%3A0/converse",
+        "request_id": "de0feecf-8a21-46d2-b56a-41866b99f6ff",
+        "sigv4_region": "us-east-1",
+        "status": 429
+      },
+      {
+        "flaky_tag": null,
+        "path": "/model/anthropic.claude-3-haiku-20240307-v1%3A0/converse",
+        "request_id": "6c0f38b4-ed09-4020-b6b7-f56c4f0ed256",
+        "sigv4_region": "us-east-1",
+        "status": 429
+      },
+      {
+        "flaky_tag": null,
+        "path": "/model/anthropic.claude-3-haiku-20240307-v1%3A0/converse",
+        "request_id": "04163db6-c4bb-4f20-bec9-1352b82e64ec",
+        "sigv4_region": "us-east-1",
+        "status": 429
+      }
+    ],
+    "request": "retries-exhausted",
+    "response_headers": {
+      "x-litellm-call-id": "19299d09-e772-45e3-8efe-e3173320acc9",
+      "x-litellm-model-id": "77c237f3bce74be09799fb97fa0e756ced7f1cf9720f24e474e27d2183843eb5",
+      "x-litellm-model-name": "bedrock/anthropic.claude-3-haiku-20240307-v1:0",
+      "x-litellm-timeout": "6000.0"
+    },
+    "sent_call_id": "19299d09-e772-45e3-8efe-e3173320acc9"
+  },
+  {
+    "case": "2 fallback",
+    "credential": "plain",
+    "http_status": 200,
+    "model_requested": "claude-primary",
+    "payloads": [
+      {
+        "api_base": "http://127.0.0.1:18431/model/anthropic.always-fails-v1%3A0/converse",
+        "call_id_matches_sent": true,
+        "callback": "failure",
+        "completion_tokens": 0,
+        "error_class": "ServiceUnavailableError",
+        "litellm_call_id": "86bbd68b-650a-443d-9506-ebc015375a2e",
+        "model": "bedrock/converse/anthropic.always-fails-v1:0",
+        "model_group": "claude-primary",
+        "model_id": "438248c5f339b76a9b3c8343a50b86193a94507ae9637c1f7dbfe77290bbad9e",
+        "prompt_tokens": 0,
+        "provider_request_id": "5f0afee2-4316-41b0-9b6d-bf9c0e6ef04b",
+        "requester_metadata": {
+          "used_client_oauth_token": false
+        },
+        "retry_counters": {
+          "x-litellm-attempted-fallbacks": null,
+          "x-litellm-attempted-retries": null
+        },
+        "status": "failure",
+        "user_api_key_alias": "plain",
+        "user_api_key_auth_metadata": {
+          "application_id": "plain-key-app"
+        },
+        "user_api_key_team_id": null
+      },
+      {
+        "api_base": "http://127.0.0.1:18431/model/anthropic.claude-3-haiku-20240307-v1%3A0/converse",
+        "call_id_matches_sent": true,
+        "callback": "success",
+        "completion_tokens": 32,
+        "error_class": null,
+        "litellm_call_id": "86bbd68b-650a-443d-9506-ebc015375a2e",
+        "model": "bedrock/anthropic.claude-3-haiku-20240307-v1:0",
+        "model_group": "claude-backup",
+        "model_id": "ef9a8980d0b97528e76cb4d39995971bc9bedd2661aaffe3606482cbf3f14902",
+        "prompt_tokens": 150,
+        "provider_request_id": "e0966437-224f-4102-a0b2-07cba41c1e27",
+        "requester_metadata": {
+          "used_client_oauth_token": false
+        },
+        "retry_counters": {
+          "x-litellm-attempted-fallbacks": 1,
+          "x-litellm-attempted-retries": 0
+        },
+        "status": "success",
+        "user_api_key_alias": "plain",
+        "user_api_key_auth_metadata": {
+          "application_id": "plain-key-app"
+        },
+        "user_api_key_team_id": null
+      }
+    ],
+    "provider_attempts": [
+      {
+        "flaky_tag": null,
+        "path": "/model/anthropic.always-fails-v1%3A0/converse",
+        "request_id": "5f0afee2-4316-41b0-9b6d-bf9c0e6ef04b",
+        "sigv4_region": "us-east-1",
+        "status": 503
+      },
+      {
+        "flaky_tag": null,
+        "path": "/model/anthropic.always-fails-v1%3A0/converse",
+        "request_id": "9739f070-5494-4598-8f78-9bdc77a2274d",
+        "sigv4_region": "us-east-1",
+        "status": 503
+      },
+      {
+        "flaky_tag": null,
+        "path": "/model/anthropic.always-fails-v1%3A0/converse",
+        "request_id": "603bfe12-f75d-4600-bcec-1be5ab82df9b",
+        "sigv4_region": "us-east-1",
+        "status": 503
+      },
+      {
+        "flaky_tag": null,
+        "path": "/model/anthropic.claude-3-haiku-20240307-v1%3A0/converse",
+        "request_id": "e0966437-224f-4102-a0b2-07cba41c1e27",
+        "sigv4_region": "us-west-2",
+        "status": 200
+      }
+    ],
+    "request": "fallback-to-other-region",
+    "response_headers": {
+      "x-litellm-attempted-fallbacks": "1",
+      "x-litellm-attempted-retries": "0",
+      "x-litellm-call-id": "86bbd68b-650a-443d-9506-ebc015375a2e",
+      "x-litellm-callback-duration-ms": "0.0",
+      "x-litellm-model-group": "claude-backup",
+      "x-litellm-model-id": "ef9a8980d0b97528e76cb4d39995971bc9bedd2661aaffe3606482cbf3f14902",
+      "x-litellm-model-name": "bedrock/anthropic.claude-3-haiku-20240307-v1:0",
+      "x-litellm-overhead-duration-ms": "4818.9335",
+      "x-litellm-response-duration-ms": "4830.391883850098",
+      "x-litellm-version": "1.111.1"
+    },
+    "sent_call_id": "86bbd68b-650a-443d-9506-ebc015375a2e"
+  },
+  {
+    "case": "3 call id reuse",
+    "credential": "plain",
+    "http_status": 200,
+    "model_requested": "claude-haiku",
+    "payloads": [
+      {
+        "api_base": "http://127.0.0.1:18431/model/anthropic.claude-3-haiku-20240307-v1%3A0/converse",
+        "call_id_matches_sent": true,
+        "callback": "success",
+        "completion_tokens": 32,
+        "error_class": null,
+        "litellm_call_id": "0000c0de-0000-4000-8000-00000000c0de",
+        "model": "bedrock/anthropic.claude-3-haiku-20240307-v1:0",
+        "model_group": "claude-haiku",
+        "model_id": "77c237f3bce74be09799fb97fa0e756ced7f1cf9720f24e474e27d2183843eb5",
+        "prompt_tokens": 150,
+        "provider_request_id": "c6381f22-6311-4910-a4e5-daef9714380a",
+        "requester_metadata": {
+          "used_client_oauth_token": false
+        },
+        "retry_counters": {
+          "x-litellm-attempted-fallbacks": 0,
+          "x-litellm-attempted-retries": 0
+        },
+        "status": "success",
+        "user_api_key_alias": "plain",
+        "user_api_key_auth_metadata": {
+          "application_id": "plain-key-app"
+        },
+        "user_api_key_team_id": null
+      }
+    ],
+    "provider_attempts": [
+      {
+        "flaky_tag": null,
+        "path": "/model/anthropic.claude-3-haiku-20240307-v1%3A0/converse",
+        "request_id": "c6381f22-6311-4910-a4e5-daef9714380a",
+        "sigv4_region": "us-east-1",
+        "status": 200
+      }
+    ],
+    "request": "reused-call-id-first",
+    "response_headers": {
+      "x-litellm-attempted-fallbacks": "0",
+      "x-litellm-attempted-retries": "0",
+      "x-litellm-call-id": "0000c0de-0000-4000-8000-00000000c0de",
+      "x-litellm-callback-duration-ms": "0.0",
+      "x-litellm-model-group": "claude-haiku",
+      "x-litellm-model-id": "77c237f3bce74be09799fb97fa0e756ced7f1cf9720f24e474e27d2183843eb5",
+      "x-litellm-model-name": "bedrock/anthropic.claude-3-haiku-20240307-v1:0",
+      "x-litellm-overhead-duration-ms": "11.729",
+      "x-litellm-response-duration-ms": "13.88096809387207",
+      "x-litellm-version": "1.111.1"
+    },
+    "sent_call_id": "0000c0de-0000-4000-8000-00000000c0de"
+  },
+  {
+    "case": "3 call id reuse",
+    "credential": "plain",
+    "http_status": 200,
+    "model_requested": "claude-haiku",
+    "payloads": [
+      {
+        "api_base": "http://127.0.0.1:18431/model/anthropic.claude-3-haiku-20240307-v1%3A0/converse",
+        "call_id_matches_sent": true,
+        "callback": "success",
+        "completion_tokens": 32,
+        "error_class": null,
+        "litellm_call_id": "0000c0de-0000-4000-8000-00000000c0de",
+        "model": "bedrock/anthropic.claude-3-haiku-20240307-v1:0",
+        "model_group": "claude-haiku",
+        "model_id": "77c237f3bce74be09799fb97fa0e756ced7f1cf9720f24e474e27d2183843eb5",
+        "prompt_tokens": 150,
+        "provider_request_id": "90c0d144-e047-48d7-9df3-338a123ffb40",
+        "requester_metadata": {
+          "used_client_oauth_token": false
+        },
+        "retry_counters": {
+          "x-litellm-attempted-fallbacks": 0,
+          "x-litellm-attempted-retries": 0
+        },
+        "status": "success",
+        "user_api_key_alias": "plain",
+        "user_api_key_auth_metadata": {
+          "application_id": "plain-key-app"
+        },
+        "user_api_key_team_id": null
+      }
+    ],
+    "provider_attempts": [
+      {
+        "flaky_tag": null,
+        "path": "/model/anthropic.claude-3-haiku-20240307-v1%3A0/converse",
+        "request_id": "90c0d144-e047-48d7-9df3-338a123ffb40",
+        "sigv4_region": "us-east-1",
+        "status": 200
+      }
+    ],
+    "request": "reused-call-id-second",
+    "response_headers": {
+      "x-litellm-attempted-fallbacks": "0",
+      "x-litellm-attempted-retries": "0",
+      "x-litellm-call-id": "0000c0de-0000-4000-8000-00000000c0de",
+      "x-litellm-callback-duration-ms": "0.0",
+      "x-litellm-model-group": "claude-haiku",
+      "x-litellm-model-id": "77c237f3bce74be09799fb97fa0e756ced7f1cf9720f24e474e27d2183843eb5",
+      "x-litellm-model-name": "bedrock/anthropic.claude-3-haiku-20240307-v1:0",
+      "x-litellm-overhead-duration-ms": "10.0601",
+      "x-litellm-response-duration-ms": "12.073040008544922",
+      "x-litellm-version": "1.111.1"
+    },
+    "sent_call_id": "0000c0de-0000-4000-8000-00000000c0de"
+  },
+  {
+    "case": "4 metadata",
+    "credential": "key-with-app",
+    "http_status": 200,
+    "model_requested": "claude-haiku",
+    "payloads": [
+      {
+        "api_base": "http://127.0.0.1:18431/model/anthropic.claude-3-haiku-20240307-v1%3A0/converse",
+        "call_id_matches_sent": true,
+        "callback": "success",
+        "completion_tokens": 32,
+        "error_class": null,
+        "litellm_call_id": "e647149a-a323-4165-8301-8af2fcda766b",
+        "model": "bedrock/anthropic.claude-3-haiku-20240307-v1:0",
+        "model_group": "claude-haiku",
+        "model_id": "77c237f3bce74be09799fb97fa0e756ced7f1cf9720f24e474e27d2183843eb5",
+        "prompt_tokens": 150,
+        "provider_request_id": "9ff16dee-f1a3-463d-9e7a-afed06708321",
+        "requester_metadata": {
+          "used_client_oauth_token": false
+        },
+        "retry_counters": {
+          "x-litellm-attempted-fallbacks": 0,
+          "x-litellm-attempted-retries": 0
+        },
+        "status": "success",
+        "user_api_key_alias": "key-with-app",
+        "user_api_key_auth_metadata": {
+          "application_id": "team-set-app",
+          "cost_center": "cc-apps"
+        },
+        "user_api_key_team_id": "92a05e69-de68-4648-b1c1-a0f5ae648545"
+      }
+    ],
+    "provider_attempts": [
+      {
+        "flaky_tag": null,
+        "path": "/model/anthropic.claude-3-haiku-20240307-v1%3A0/converse",
+        "request_id": "9ff16dee-f1a3-463d-9e7a-afed06708321",
+        "sigv4_region": "us-east-1",
+        "status": 200
+      }
+    ],
+    "request": "key-and-team-both-set-application",
+    "response_headers": {
+      "x-litellm-attempted-fallbacks": "0",
+      "x-litellm-attempted-retries": "0",
+      "x-litellm-call-id": "e647149a-a323-4165-8301-8af2fcda766b",
+      "x-litellm-callback-duration-ms": "0.0",
+      "x-litellm-model-group": "claude-haiku",
+      "x-litellm-model-id": "77c237f3bce74be09799fb97fa0e756ced7f1cf9720f24e474e27d2183843eb5",
+      "x-litellm-model-name": "bedrock/anthropic.claude-3-haiku-20240307-v1:0",
+      "x-litellm-overhead-duration-ms": "18.9123",
+      "x-litellm-response-duration-ms": "20.510196685791016",
+      "x-litellm-version": "1.111.1"
+    },
+    "sent_call_id": "e647149a-a323-4165-8301-8af2fcda766b"
+  },
+  {
+    "case": "4 metadata",
+    "credential": "key-without-app",
+    "http_status": 200,
+    "model_requested": "claude-haiku",
+    "payloads": [
+      {
+        "api_base": "http://127.0.0.1:18431/model/anthropic.claude-3-haiku-20240307-v1%3A0/converse",
+        "call_id_matches_sent": true,
+        "callback": "success",
+        "completion_tokens": 32,
+        "error_class": null,
+        "litellm_call_id": "08ce95bc-0d1d-4053-a1b7-4fc0111f0ae0",
+        "model": "bedrock/anthropic.claude-3-haiku-20240307-v1:0",
+        "model_group": "claude-haiku",
+        "model_id": "77c237f3bce74be09799fb97fa0e756ced7f1cf9720f24e474e27d2183843eb5",
+        "prompt_tokens": 150,
+        "provider_request_id": "f3487541-b992-485e-b911-73c5aaefcc0d",
+        "requester_metadata": {
+          "used_client_oauth_token": false
+        },
+        "retry_counters": {
+          "x-litellm-attempted-fallbacks": 0,
+          "x-litellm-attempted-retries": 0
+        },
+        "status": "success",
+        "user_api_key_alias": "key-without-app",
+        "user_api_key_auth_metadata": {
+          "application_id": "team-set-app",
+          "cost_center": "cc-apps",
+          "owner_note": "no app"
+        },
+        "user_api_key_team_id": "92a05e69-de68-4648-b1c1-a0f5ae648545"
+      }
+    ],
+    "provider_attempts": [
+      {
+        "flaky_tag": null,
+        "path": "/model/anthropic.claude-3-haiku-20240307-v1%3A0/converse",
+        "request_id": "f3487541-b992-485e-b911-73c5aaefcc0d",
+        "sigv4_region": "us-east-1",
+        "status": 200
+      }
+    ],
+    "request": "only-team-sets-application",
+    "response_headers": {
+      "x-litellm-attempted-fallbacks": "0",
+      "x-litellm-attempted-retries": "0",
+      "x-litellm-call-id": "08ce95bc-0d1d-4053-a1b7-4fc0111f0ae0",
+      "x-litellm-callback-duration-ms": "0.0",
+      "x-litellm-model-group": "claude-haiku",
+      "x-litellm-model-id": "77c237f3bce74be09799fb97fa0e756ced7f1cf9720f24e474e27d2183843eb5",
+      "x-litellm-model-name": "bedrock/anthropic.claude-3-haiku-20240307-v1:0",
+      "x-litellm-overhead-duration-ms": "19.7303",
+      "x-litellm-response-duration-ms": "22.384166717529297",
+      "x-litellm-version": "1.111.1"
+    },
+    "sent_call_id": "08ce95bc-0d1d-4053-a1b7-4fc0111f0ae0"
+  },
+  {
+    "case": "4 metadata",
+    "credential": "key-with-app",
+    "http_status": 401,
+    "model_requested": "claude-haiku",
+    "payloads": [
+      {
+        "api_base": "",
+        "call_id_matches_sent": false,
+        "callback": "failure",
+        "completion_tokens": 0,
+        "error_class": "ValueError",
+        "litellm_call_id": "e5ca2466-0425-4a94-99cc-1dba711e74d5",
+        "model": "bedrock/anthropic.claude-3-haiku-20240307-v1:0",
+        "model_group": "claude-haiku",
+        "model_id": "77c237f3bce74be09799fb97fa0e756ced7f1cf9720f24e474e27d2183843eb5",
+        "prompt_tokens": 0,
+        "provider_request_id": null,
+        "requester_metadata": {},
+        "retry_counters": {
+          "x-litellm-attempted-fallbacks": null,
+          "x-litellm-attempted-retries": null
+        },
+        "status": "failure",
+        "user_api_key_alias": null,
+        "user_api_key_auth_metadata": {},
+        "user_api_key_team_id": null
+      }
+    ],
+    "provider_attempts": [],
+    "request": "caller-sets-auth-metadata",
+    "response_headers": {},
+    "sent_call_id": "4a593044-b23c-425b-ad6c-13e88f351459"
+  },
+  {
+    "case": "4 metadata",
+    "credential": "key-with-app",
+    "http_status": 200,
+    "model_requested": "claude-haiku",
+    "payloads": [
+      {
+        "api_base": "http://127.0.0.1:18431/model/anthropic.claude-3-haiku-20240307-v1%3A0/converse",
+        "call_id_matches_sent": true,
+        "callback": "success",
+        "completion_tokens": 32,
+        "error_class": null,
+        "litellm_call_id": "d6f13641-3624-4601-a63f-212c633ec792",
+        "model": "bedrock/anthropic.claude-3-haiku-20240307-v1:0",
+        "model_group": "claude-haiku",
+        "model_id": "77c237f3bce74be09799fb97fa0e756ced7f1cf9720f24e474e27d2183843eb5",
+        "prompt_tokens": 150,
+        "provider_request_id": "c2fbe478-b1db-4d07-9bae-8e1f49cf1d87",
+        "requester_metadata": {
+          "application_id": "caller-declared-app",
+          "used_client_oauth_token": false
+        },
+        "retry_counters": {
+          "x-litellm-attempted-fallbacks": 0,
+          "x-litellm-attempted-retries": 0
+        },
+        "status": "success",
+        "user_api_key_alias": "key-with-app",
+        "user_api_key_auth_metadata": {
+          "application_id": "team-set-app",
+          "cost_center": "cc-apps"
+        },
+        "user_api_key_team_id": "92a05e69-de68-4648-b1c1-a0f5ae648545"
+      }
+    ],
+    "provider_attempts": [
+      {
+        "flaky_tag": null,
+        "path": "/model/anthropic.claude-3-haiku-20240307-v1%3A0/converse",
+        "request_id": "c2fbe478-b1db-4d07-9bae-8e1f49cf1d87",
+        "sigv4_region": "us-east-1",
+        "status": 200
+      }
+    ],
+    "request": "caller-sets-key-fields-in-metadata",
+    "response_headers": {
+      "x-litellm-attempted-fallbacks": "0",
+      "x-litellm-attempted-retries": "0",
+      "x-litellm-call-id": "d6f13641-3624-4601-a63f-212c633ec792",
+      "x-litellm-callback-duration-ms": "0.0",
+      "x-litellm-model-group": "claude-haiku",
+      "x-litellm-model-id": "77c237f3bce74be09799fb97fa0e756ced7f1cf9720f24e474e27d2183843eb5",
+      "x-litellm-model-name": "bedrock/anthropic.claude-3-haiku-20240307-v1:0",
+      "x-litellm-overhead-duration-ms": "10.8154",
+      "x-litellm-response-duration-ms": "15.456199645996094",
+      "x-litellm-version": "1.111.1"
+    },
+    "sent_call_id": "d6f13641-3624-4601-a63f-212c633ec792"
+  },
+  {
+    "case": "4 metadata",
+    "credential": "key-with-app",
+    "http_status": 200,
+    "model_requested": "claude-haiku",
+    "payloads": [
+      {
+        "api_base": "http://127.0.0.1:18431/model/anthropic.claude-3-haiku-20240307-v1%3A0/converse",
+        "call_id_matches_sent": true,
+        "callback": "success",
+        "completion_tokens": 32,
+        "error_class": null,
+        "litellm_call_id": "c3640891-14de-4a63-a8d8-becd88874841",
+        "model": "bedrock/anthropic.claude-3-haiku-20240307-v1:0",
+        "model_group": "claude-haiku",
+        "model_id": "77c237f3bce74be09799fb97fa0e756ced7f1cf9720f24e474e27d2183843eb5",
+        "prompt_tokens": 150,
+        "provider_request_id": "b96fad86-92ae-43e2-9de8-8aaef814d7c8",
+        "requester_metadata": {
+          "used_client_oauth_token": false
+        },
+        "retry_counters": {
+          "x-litellm-attempted-fallbacks": 0,
+          "x-litellm-attempted-retries": 0
+        },
+        "status": "success",
+        "user_api_key_alias": "key-with-app",
+        "user_api_key_auth_metadata": {
+          "application_id": "team-set-app",
+          "cost_center": "cc-apps"
+        },
+        "user_api_key_team_id": "92a05e69-de68-4648-b1c1-a0f5ae648545"
+      }
+    ],
+    "provider_attempts": [
+      {
+        "flaky_tag": null,
+        "path": "/model/anthropic.claude-3-haiku-20240307-v1%3A0/converse",
+        "request_id": "b96fad86-92ae-43e2-9de8-8aaef814d7c8",
+        "sigv4_region": "us-east-1",
+        "status": 200
+      }
+    ],
+    "request": "caller-sets-key-fields-in-litellm-metadata",
+    "response_headers": {
+      "x-litellm-attempted-fallbacks": "0",
+      "x-litellm-attempted-retries": "0",
+      "x-litellm-call-id": "c3640891-14de-4a63-a8d8-becd88874841",
+      "x-litellm-callback-duration-ms": "0.0",
+      "x-litellm-model-group": "claude-haiku",
+      "x-litellm-model-id": "77c237f3bce74be09799fb97fa0e756ced7f1cf9720f24e474e27d2183843eb5",
+      "x-litellm-model-name": "bedrock/anthropic.claude-3-haiku-20240307-v1:0",
+      "x-litellm-overhead-duration-ms": "10.777",
+      "x-litellm-response-duration-ms": "12.78996467590332",
+      "x-litellm-version": "1.111.1"
+    },
+    "sent_call_id": "c3640891-14de-4a63-a8d8-becd88874841"
+  }
+]

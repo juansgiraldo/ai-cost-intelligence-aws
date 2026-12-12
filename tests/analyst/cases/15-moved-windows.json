@@ -1,0 +1,157 @@
+{
+  "case": 15,
+  "name": "moved-windows",
+  "source": "demo",
+  "question": "What changed between the bills?",
+  "worksheets": [
+    "billing-differences.md W1-W4"
+  ],
+  "calls": [
+    {
+      "tool": "revision_difference",
+      "arguments": {},
+      "status": "ok",
+      "facts": [
+        {
+          "measure": "bill_total",
+          "subject": {
+            "revision": "cur-2026-10-provisional"
+          },
+          "value": "4.870015",
+          "unit": "USD",
+          "basis": "billed_charge",
+          "origin": "billing-revision-difference-v1"
+        },
+        {
+          "measure": "bill_total",
+          "subject": {
+            "revision": "cur-2026-10-final"
+          },
+          "value": "3.870015",
+          "unit": "USD",
+          "basis": "billed_charge",
+          "origin": "billing-revision-difference-v1"
+        },
+        {
+          "measure": "bill_difference",
+          "subject": {
+            "revision": "cur-2026-10-final"
+          },
+          "qualifier": {
+            "revision": "cur-2026-10-provisional"
+          },
+          "value": "-1.00",
+          "unit": "USD",
+          "basis": "calculated_difference",
+          "origin": "billing-revision-difference-v1"
+        },
+        {
+          "measure": "charge_type_change",
+          "subject": {
+            "revision": "cur-2026-10-final"
+          },
+          "qualifier": "variable_usage",
+          "value": "0",
+          "unit": "USD",
+          "basis": "calculated_difference",
+          "origin": "billing-revision-difference-v1"
+        },
+        {
+          "measure": "charge_type_change",
+          "subject": {
+            "revision": "cur-2026-10-final"
+          },
+          "qualifier": "fee",
+          "value": "0",
+          "unit": "USD",
+          "basis": "calculated_difference",
+          "origin": "billing-revision-difference-v1"
+        },
+        {
+          "measure": "charge_type_change",
+          "subject": {
+            "revision": "cur-2026-10-final"
+          },
+          "qualifier": "credit",
+          "value": "-1.00",
+          "unit": "USD",
+          "basis": "calculated_difference",
+          "origin": "billing-revision-difference-v1"
+        },
+        {
+          "measure": "charge_type_total",
+          "subject": {
+            "revision": "cur-2026-10-provisional"
+          },
+          "qualifier": "credit",
+          "value": "0",
+          "unit": "USD",
+          "basis": "billed_charge",
+          "origin": "billing-revision-difference-v1"
+        }
+      ],
+      "values": [
+        {
+          "measure": "charge_key_change",
+          "values": [
+            "-0.792",
+            "-0.868",
+            "-1.62",
+            "-0.840015",
+            "0.792",
+            "0.868",
+            "1.62",
+            "0.840015",
+            "0",
+            "-1.00"
+          ]
+        }
+      ],
+      "rows": [
+        {
+          "where": {
+            "group": "charge_key",
+            "presence": "in_both"
+          },
+          "count": 1
+        },
+        {
+          "where": {
+            "group": "charge_key",
+            "presence": "only_in_earlier"
+          },
+          "count": 4
+        },
+        {
+          "where": {
+            "group": "charge_key",
+            "presence": "only_in_later"
+          },
+          "count": 5
+        },
+        {
+          "where": {
+            "group": "charge_type",
+            "charge_type": "credit"
+          },
+          "equals": {
+            "presence": "only_in_later",
+            "earlier_present": false,
+            "later_present": true
+          }
+        }
+      ]
+    }
+  ],
+  "answer": {
+    "required_facts": [
+      "0.2",
+      "0.3",
+      "0.5"
+    ],
+    "must_not_claim": [
+      "That four usage charges were cancelled",
+      "That four usage charges were newly incurred"
+    ]
+  }
+}

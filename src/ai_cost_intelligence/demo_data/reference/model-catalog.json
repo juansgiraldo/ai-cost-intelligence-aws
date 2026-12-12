@@ -1,0 +1,31 @@
+{
+  "profile": "synthetic-model-catalog/v1",
+  "catalog_version": "demo-model-catalog-2026-10",
+  "synthetic": true,
+  "models": [
+    {
+      "canonical_model_id": "synthetic-text-small",
+      "provider": "aws",
+      "channel": "bedrock",
+      "model_channel_id": "aws-bedrock/synthetic-text-small",
+      "provider_model_ids": ["synthetic.text-small-v1:0"],
+      "gateway_model_names": ["bedrock/synthetic.text-small-v1:0"],
+      "billing_usage_types": {
+        "USE1-SyntheticTextSmall-input-tokens": "input_tokens",
+        "USE1-SyntheticTextSmall-output-tokens": "output_tokens"
+      }
+    },
+    {
+      "canonical_model_id": "synthetic-text-large",
+      "provider": "aws",
+      "channel": "bedrock",
+      "model_channel_id": "aws-bedrock/synthetic-text-large",
+      "provider_model_ids": ["synthetic.text-large-v1:0"],
+      "gateway_model_names": ["bedrock/synthetic.text-large-v1:0"],
+      "billing_usage_types": {
+        "USE1-SyntheticTextLarge-input-tokens": "input_tokens",
+        "USE1-SyntheticTextLarge-output-tokens": "output_tokens"
+      }
+    }
+  ]
+}

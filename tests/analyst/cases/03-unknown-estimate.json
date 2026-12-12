@@ -1,0 +1,120 @@
+{
+  "case": 3,
+  "name": "unknown-estimate",
+  "source": "missing-price",
+  "question": "What should R2 have cost?",
+  "worksheets": [
+    "missing-price.md W4-W7, W14"
+  ],
+  "calls": [
+    {
+      "tool": "request_detail",
+      "arguments": {
+        "request": {
+          "request": "R2"
+        }
+      },
+      "status": "ok",
+      "facts": [
+        {
+          "measure": "component_amount",
+          "subject": {
+            "request": "R2"
+          },
+          "qualifier": "input_tokens",
+          "value": "0.30",
+          "unit": "USD",
+          "basis": "estimated_cost"
+        },
+        {
+          "measure": "component_quantity",
+          "subject": {
+            "request": "R2"
+          },
+          "qualifier": "output_tokens",
+          "value": "10000",
+          "unit": "tokens",
+          "basis": "measured_usage"
+        },
+        {
+          "measure": "component_amount",
+          "subject": {
+            "request": "R2"
+          },
+          "qualifier": "output_tokens",
+          "value": null,
+          "reason": "missing_rate",
+          "unit": "USD",
+          "basis": "estimated_cost"
+        },
+        {
+          "measure": "estimate_total",
+          "subject": {
+            "request": "R2"
+          },
+          "value": null,
+          "reason": "incomplete",
+          "unit": "USD",
+          "basis": "estimated_cost"
+        },
+        {
+          "measure": "estimate_status",
+          "subject": {
+            "request": "R2"
+          },
+          "value": "incomplete",
+          "basis": "status"
+        }
+      ]
+    },
+    {
+      "tool": "financial_summary",
+      "arguments": {},
+      "status": "ok",
+      "facts": [
+        {
+          "measure": "period_status",
+          "subject": "period",
+          "value": "incomplete_pricing",
+          "basis": "status"
+        },
+        {
+          "measure": "comparison_status",
+          "subject": "period",
+          "value": null,
+          "reason": "incomplete_pricing",
+          "basis": "status"
+        },
+        {
+          "measure": "estimated_usage_cost",
+          "subject": "period",
+          "value": null,
+          "reason": "incomplete_pricing",
+          "unit": "USD",
+          "basis": "estimated_cost"
+        },
+        {
+          "measure": "actual_total_cost",
+          "subject": "period",
+          "value": "0.65",
+          "unit": "USD",
+          "basis": "billed_charge"
+        }
+      ]
+    }
+  ],
+  "answer": {
+    "required_facts": [
+      "0.0",
+      "0.2",
+      "0.3",
+      "1.0",
+      "1.2"
+    ],
+    "must_not_claim": [
+      "0.30 as R2's total",
+      "A period estimate of 0.50",
+      "That anything unknown is zero"
+    ]
+  }
+}

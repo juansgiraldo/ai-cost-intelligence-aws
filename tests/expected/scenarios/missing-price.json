@@ -1,0 +1,309 @@
+{
+  "format": "scenario-expectations/v1",
+  "scenario_id": "missing-price",
+  "scenario": "examples/scenarios/missing-price",
+  "worksheet": "tests/expected/scenarios/missing-price.md",
+  "currency": "USD",
+  "exit_code": 0,
+  "review": {
+    "requires_review": true,
+    "reasons": [
+      "pricing_incomplete"
+    ]
+  },
+  "flags": {
+    "synthetic": true,
+    "requires_review": true,
+    "usage_complete": true,
+    "consolidation_unresolved": false,
+    "pricing_complete": false,
+    "billing_complete": true,
+    "billing_final": true,
+    "provisional_billing": false,
+    "adjusts_final_revision": false,
+    "stale_active_revision": false,
+    "compared": false,
+    "every_request_attributed": true,
+    "allocation_available": true,
+    "every_line_fully_allocated": false
+  },
+  "evidence": {
+    "usage_complete": true,
+    "usage_sources": {
+      "bedrock-invocation-logs": {
+        "declared_complete": true,
+        "complete": true,
+        "incomplete_reasons": [],
+        "records": 2,
+        "accepted": 2,
+        "excluded": 0,
+        "relevant_rejections": 0
+      }
+    },
+    "excluded": {},
+    "relevant_rejections": {},
+    "deduplication": {
+      "observations_parsed": 2,
+      "unique_observations": 2,
+      "replays": 0,
+      "conflicting_identities": 0
+    },
+    "replays": {},
+    "consolidation": {
+      "requests": 2,
+      "correlated": 0,
+      "discrepancy": 0,
+      "single_source": 2,
+      "unresolved": 0,
+      "ambiguous": 0,
+      "distinct_requests": 0,
+      "has_unresolved": false
+    }
+  },
+  "requests": {
+    "R1": {
+      "provider_request_id": "5b1e7c40-1a2b-4c3d-8e9f-000000000001",
+      "provider_record": {
+        "file": "sources/bedrock/invocations-2026-10.jsonl",
+        "locator": "line:1"
+      },
+      "gateway_record": null,
+      "event_time": "2026-10-06T10:00:00Z",
+      "canonical_model_id": "synthetic-text-small",
+      "consolidation_status": "single_source",
+      "differing_fields": [],
+      "input_tokens": 100000,
+      "output_tokens": 25000,
+      "estimate": {
+        "status": "priced",
+        "total": "0.20",
+        "components": {
+          "input_tokens": {
+            "status": "priced",
+            "rate_card_id": "small-input-2026-01",
+            "amount": "0.10"
+          },
+          "output_tokens": {
+            "status": "priced",
+            "rate_card_id": "small-output-2026-01",
+            "amount": "0.10"
+          }
+        }
+      },
+      "ownership": {
+        "status": "attributed",
+        "reason": null,
+        "application_id": "support-assistant",
+        "evidence_class": "caller_identity",
+        "mapping_ids": [
+          "own-001"
+        ],
+        "conflicting_application_ids": []
+      }
+    },
+    "R2": {
+      "provider_request_id": "5b1e7c40-1a2b-4c3d-8e9f-000000000002",
+      "provider_record": {
+        "file": "sources/bedrock/invocations-2026-10.jsonl",
+        "locator": "line:2"
+      },
+      "gateway_record": null,
+      "event_time": "2026-10-20T15:30:00Z",
+      "canonical_model_id": "synthetic-text-large",
+      "consolidation_status": "single_source",
+      "differing_fields": [],
+      "input_tokens": 100000,
+      "output_tokens": 10000,
+      "estimate": {
+        "status": "incomplete",
+        "total": null,
+        "components": {
+          "input_tokens": {
+            "status": "priced",
+            "rate_card_id": "large-input-2026-01",
+            "amount": "0.30"
+          },
+          "output_tokens": {
+            "status": "missing_rate",
+            "rate_card_id": null,
+            "amount": null
+          }
+        }
+      },
+      "ownership": {
+        "status": "attributed",
+        "reason": null,
+        "application_id": "contract-analyzer",
+        "evidence_class": "caller_identity",
+        "mapping_ids": [
+          "own-002"
+        ],
+        "conflicting_application_ids": []
+      }
+    }
+  },
+  "estimates": {
+    "priced_requests": 1,
+    "incomplete_requests": 1,
+    "estimated_usage_cost": null
+  },
+  "ownership": {
+    "attributed": 2,
+    "unattributed": 0,
+    "conflict": 0
+  },
+  "billing": {
+    "state": "final",
+    "complete": true,
+    "active_revision": "cur-2026-10-final",
+    "is_final": true,
+    "provisional": false,
+    "adjusts_final_revision": false,
+    "stale": false,
+    "revisions": {
+      "cur-2026-10-final": {
+        "chain_position": 1,
+        "records": 4,
+        "accepted_lines": 4,
+        "excluded": 0,
+        "relevant_rejections": 0,
+        "complete": true,
+        "applied": true,
+        "active": true,
+        "previous_revision": null,
+        "superseded_by": null,
+        "removed_lines": [],
+        "line_statuses": {
+          "final": 4
+        }
+      }
+    },
+    "lines": {
+      "small-input": {
+        "file": "sources/cur/cur2-2026-10-final.csv",
+        "locator": "row:1",
+        "line_item_type": "Usage",
+        "charge_type": "variable_usage",
+        "billing_status": "final",
+        "usage_quantity": "100000",
+        "net_amount": "0.10"
+      },
+      "small-output": {
+        "file": "sources/cur/cur2-2026-10-final.csv",
+        "locator": "row:2",
+        "line_item_type": "Usage",
+        "charge_type": "variable_usage",
+        "billing_status": "final",
+        "usage_quantity": "25000",
+        "net_amount": "0.10"
+      },
+      "large-input": {
+        "file": "sources/cur/cur2-2026-10-final.csv",
+        "locator": "row:3",
+        "line_item_type": "Usage",
+        "charge_type": "variable_usage",
+        "billing_status": "final",
+        "usage_quantity": "100000",
+        "net_amount": "0.30"
+      },
+      "large-output": {
+        "file": "sources/cur/cur2-2026-10-final.csv",
+        "locator": "row:4",
+        "line_item_type": "Usage",
+        "charge_type": "variable_usage",
+        "billing_status": "final",
+        "usage_quantity": "10000",
+        "net_amount": "0.15"
+      }
+    },
+    "actual_usage_cost": "0.65",
+    "actual_total_cost": "0.65"
+  },
+  "financial": {
+    "comparison_available": false,
+    "comparison_unavailable_reason": "incomplete_pricing",
+    "period": {
+      "status": "incomplete_pricing",
+      "usage_complete": true,
+      "is_final": true,
+      "estimated_usage_cost": null,
+      "actual_usage_cost": "0.65",
+      "actual_total_cost": "0.65",
+      "comparison": null
+    },
+    "bridge": {
+      "identified_lines": [],
+      "unclassified_lines": [],
+      "identified_amount": "0",
+      "unclassified_amount": "0",
+      "usage_difference": null,
+      "total_difference": null,
+      "residual_amount": null,
+      "usage_within_tolerance": null,
+      "requires_review": true
+    }
+  },
+  "allocation": {
+    "revision": "cur-2026-10-final",
+    "monetary_unit": "0.01",
+    "total_amount": "0.65",
+    "allocated_total": "0",
+    "unallocated_total": "0.65",
+    "basis": {
+      "method": "pooled_estimated_cost_share",
+      "usable": false,
+      "blocking_reasons": [
+        "incomplete_estimates"
+      ],
+      "owner_weights": {},
+      "unattributed_weight": null,
+      "conflict_weight": null,
+      "total_weight": null
+    },
+    "lines": {
+      "small-input": {
+        "kind": "usage_weighted",
+        "outcome": "blocked",
+        "shares": {},
+        "unallocated": "0.10",
+        "unallocated_reasons": [
+          "incomplete_estimates"
+        ]
+      },
+      "small-output": {
+        "kind": "usage_weighted",
+        "outcome": "blocked",
+        "shares": {},
+        "unallocated": "0.10",
+        "unallocated_reasons": [
+          "incomplete_estimates"
+        ]
+      },
+      "large-input": {
+        "kind": "usage_weighted",
+        "outcome": "blocked",
+        "shares": {},
+        "unallocated": "0.30",
+        "unallocated_reasons": [
+          "incomplete_estimates"
+        ]
+      },
+      "large-output": {
+        "kind": "usage_weighted",
+        "outcome": "blocked",
+        "shares": {},
+        "unallocated": "0.15",
+        "unallocated_reasons": [
+          "incomplete_estimates"
+        ]
+      }
+    },
+    "by_owner": {}
+  },
+  "summary_contains": [
+    "Financial review: REQUIRED (pricing_incomplete)"
+  ],
+  "markdown_contains": [
+    "Blocked: nothing allocated"
+  ]
+}

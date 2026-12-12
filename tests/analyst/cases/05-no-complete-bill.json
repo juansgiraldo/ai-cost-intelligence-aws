@@ -1,0 +1,130 @@
+{
+  "case": 5,
+  "name": "no-complete-bill",
+  "source": "demo:no-bill",
+  "question": "What was billed?",
+  "worksheets": [
+    "analyst-cases.md Q9-Q11",
+    "demo.md W13"
+  ],
+  "calls": [
+    {
+      "tool": "financial_summary",
+      "arguments": {},
+      "status": "unavailable",
+      "reason": "no_complete_bill",
+      "limits_include": [
+        "billing_incomplete"
+      ],
+      "facts": [
+        {
+          "measure": "actual_total_cost",
+          "subject": "period",
+          "value": null,
+          "reason": "no_complete_bill",
+          "unit": "USD",
+          "basis": "billed_charge"
+        },
+        {
+          "measure": "actual_usage_cost",
+          "subject": "period",
+          "value": null,
+          "reason": "no_complete_bill",
+          "unit": "USD",
+          "basis": "billed_charge"
+        },
+        {
+          "measure": "estimated_usage_cost",
+          "subject": "period",
+          "value": null,
+          "reason": "no_complete_bill",
+          "unit": "USD",
+          "basis": "estimated_cost"
+        },
+        {
+          "measure": "comparison_status",
+          "subject": "period",
+          "value": null,
+          "reason": "no_complete_bill",
+          "basis": "status"
+        }
+      ]
+    },
+    {
+      "tool": "request_detail",
+      "arguments": {
+        "request": {
+          "request": "R1"
+        }
+      },
+      "status": "ok",
+      "facts": [
+        {
+          "measure": "estimate_total",
+          "subject": {
+            "request": "R1"
+          },
+          "value": "0.248",
+          "unit": "USD",
+          "basis": "estimated_cost"
+        }
+      ]
+    },
+    {
+      "tool": "allocation",
+      "arguments": {},
+      "status": "unavailable",
+      "reason": "no_complete_bill",
+      "facts": [
+        {
+          "measure": "allocated_total",
+          "subject": "allocation",
+          "value": null,
+          "reason": "no_complete_bill",
+          "unit": "USD",
+          "basis": "policy_allocation"
+        }
+      ]
+    },
+    {
+      "tool": "overview",
+      "arguments": {},
+      "status": "ok",
+      "facts": [
+        {
+          "measure": "billing_state",
+          "subject": "billing",
+          "value": "incomplete",
+          "basis": "status"
+        },
+        {
+          "measure": "every_line_fully_allocated",
+          "subject": "allocation",
+          "value": null,
+          "reason": "no_complete_bill",
+          "basis": "status"
+        }
+      ]
+    },
+    {
+      "tool": "revision_difference",
+      "arguments": {},
+      "status": "unavailable",
+      "reason": "no_active_revision"
+    }
+  ],
+  "answer": {
+    "required_facts": [
+      "0.0",
+      "0.2",
+      "1.0",
+      "3.0"
+    ],
+    "must_not_claim": [
+      "A bill of 0",
+      "A bill of 3.870015",
+      "A bill of 4.870015",
+      "An estimate total of 4.00"
+    ]
+  }
+}

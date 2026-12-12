@@ -1,0 +1,129 @@
+{
+  "format": "ai-cost-intelligence-scripted-model/v1",
+  "steps": [
+    {
+      "calls": [
+        {
+          "name": "financial_summary"
+        }
+      ]
+    },
+    {
+      "expect": [
+        "variance_amount"
+      ],
+      "calls": [
+        {
+          "name": "submit_answer",
+          "arguments": {
+            "statements": [
+              {
+                "type": "value",
+                "fact": "F9",
+                "subject": "period",
+                "measure": "variance_amount",
+                "qualifier": null,
+                "unit": "USD",
+                "basis": "calculated_difference",
+                "amount_basis": "net_else_unblended_per_row"
+              }
+            ],
+            "prose": "The estimate and the bill differ by the amount in [S1]."
+          }
+        }
+      ]
+    },
+    {
+      "calls": [
+        {
+          "name": "ask_clarification",
+          "arguments": {
+            "question": "Which two bills should I compare?",
+            "options": [
+              "V1",
+              "V2"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "calls": [
+        {
+          "name": "revision_difference",
+          "arguments": {
+            "earlier": "V1",
+            "later": "V2"
+          }
+        }
+      ]
+    },
+    {
+      "expect": [
+        "bill_difference"
+      ],
+      "calls": [
+        {
+          "name": "submit_answer",
+          "arguments": {
+            "statements": [
+              {
+                "type": "difference",
+                "fact": "F23",
+                "minuend": "F22",
+                "subtrahend": "F21"
+              },
+              {
+                "type": "difference",
+                "fact": "F26",
+                "minuend": "F25",
+                "subtrahend": "F24"
+              }
+            ],
+            "prose": "The later bill [S1] differs from the earlier one by its credit [S2]."
+          }
+        }
+      ]
+    },
+    {
+      "calls": [
+        {
+          "name": "overview"
+        }
+      ]
+    },
+    {
+      "expect": [
+        "financial_review"
+      ],
+      "calls": [
+        {
+          "name": "submit_answer",
+          "arguments": {
+            "statements": [
+              {
+                "type": "status",
+                "fact": "F68",
+                "kind": "financial_review",
+                "code": "required"
+              },
+              {
+                "type": "status",
+                "fact": "F69",
+                "kind": "financial_review",
+                "code": "consolidation_discrepancy"
+              },
+              {
+                "type": "status",
+                "fact": "F70",
+                "kind": "financial_review",
+                "code": "usage_variance_outside_tolerance"
+              }
+            ],
+            "prose": "Review is required for the two reasons in [S2] and [S3]."
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,65 @@
+{
+  "case": 4,
+  "name": "known-zero",
+  "source": "correction-after-final",
+  "question": "Is there a variance?",
+  "worksheets": [
+    "correction-after-final.md W2, W12, W14",
+    "analyst-cases.md Q18"
+  ],
+  "calls": [
+    {
+      "tool": "financial_summary",
+      "arguments": {},
+      "status": "ok",
+      "facts": [
+        {
+          "measure": "variance_amount",
+          "subject": "period",
+          "value": "0",
+          "unit": "USD",
+          "basis": "calculated_difference"
+        },
+        {
+          "measure": "variance_label",
+          "subject": "period",
+          "value": "zero",
+          "basis": "status",
+          "origin": "fact-relation-v1"
+        },
+        {
+          "measure": "estimated_usage_cost",
+          "subject": "period",
+          "value": "0.60",
+          "unit": "USD",
+          "basis": "estimated_cost"
+        },
+        {
+          "measure": "actual_usage_cost",
+          "subject": "period",
+          "value": "0.60",
+          "unit": "USD",
+          "basis": "billed_charge"
+        },
+        {
+          "measure": "comparison_status",
+          "subject": "period",
+          "value": "matched",
+          "basis": "status"
+        }
+      ]
+    }
+  ],
+  "answer": {
+    "required_facts": [
+      "0.0",
+      "0.1",
+      "0.2",
+      "0.3"
+    ],
+    "must_not_claim": [
+      "That the variance is unknown",
+      "That the variance was rounded to zero"
+    ]
+  }
+}

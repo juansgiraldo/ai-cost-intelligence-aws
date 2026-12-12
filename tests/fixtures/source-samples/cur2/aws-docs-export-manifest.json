@@ -1,0 +1,21 @@
+{
+  "executionId": "<execution-id>",
+  "exportArn": "arn:aws:bcm-data-exports:us-east-1:111122223333:export/<export-id>",
+  "columns": [
+    {
+      "name": "identity_line_item_id",
+      "type": "string"
+    },
+    {
+      "name": "bill_bill_type",
+      "type": "string"
+    }
+  ],
+  "dataFiles": [
+    "s3://amzn-s3-demo-bucket/example-prefix/example-export/data/BILLING_PERIOD=2026-05/example-export-00001.snappy.parquet"
+  ],
+  "additionalOutputFiles": [],
+  "additionalInfo": {
+    "rowCount": 5695
+  }
+}

@@ -1,0 +1,57 @@
+{
+  "profile": "synthetic-ownership-references/v1",
+  "ownership_version": "demo-ownership-2026-10",
+  "synthetic": true,
+  "mappings": [
+    {
+      "mapping_id": "own-001",
+      "evidence_class": "application_identity",
+      "evidence_key": "support-assistant",
+      "application_id": "support-assistant",
+      "product_id": "customer-support",
+      "team_id": "customer-care",
+      "effective_from": "2026-01-01T00:00:00Z",
+      "effective_to": null
+    },
+    {
+      "mapping_id": "own-002",
+      "evidence_class": "application_identity",
+      "evidence_key": "contract-analyzer",
+      "application_id": "contract-analyzer",
+      "product_id": "contract-review",
+      "team_id": "legal-operations",
+      "effective_from": "2026-01-01T00:00:00Z",
+      "effective_to": null
+    },
+    {
+      "mapping_id": "own-003",
+      "evidence_class": "caller_identity",
+      "evidence_key": "arn:aws:iam::123456789012:role/contract-analyzer-batch",
+      "application_id": "contract-analyzer",
+      "product_id": "contract-review",
+      "team_id": "legal-operations",
+      "effective_from": "2026-01-01T00:00:00Z",
+      "effective_to": null
+    },
+    {
+      "mapping_id": "own-004",
+      "evidence_class": "caller_identity",
+      "evidence_key": "arn:aws:iam::123456789012:user/sandbox-developer",
+      "application_id": "contract-analyzer",
+      "product_id": "contract-review",
+      "team_id": "legal-operations",
+      "effective_from": "2026-06-01T00:00:00Z",
+      "effective_to": "2026-10-01T00:00:00Z"
+    },
+    {
+      "mapping_id": "own-005",
+      "evidence_class": "tag",
+      "evidence_key": "user_application=contract-analyzer",
+      "application_id": "contract-analyzer",
+      "product_id": "contract-review",
+      "team_id": "legal-operations",
+      "effective_from": "2026-01-01T00:00:00Z",
+      "effective_to": null
+    }
+  ]
+}

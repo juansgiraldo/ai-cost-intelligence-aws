@@ -1,0 +1,328 @@
+{
+  "format": "scenario-expectations/v2",
+  "scenario_id": "delivered-litellm-gateway",
+  "scenario": "examples/scenarios/delivered-litellm-gateway",
+  "worksheet": "tests/expected/scenarios/delivered-litellm-gateway.md",
+  "currency": "USD",
+  "exit_code": 0,
+  "review": {
+    "requires_review": false,
+    "reasons": []
+  },
+  "flags": {
+    "synthetic": true,
+    "requires_review": false,
+    "usage_complete": true,
+    "consolidation_unresolved": false,
+    "pricing_complete": true,
+    "billing_complete": true,
+    "billing_final": true,
+    "provisional_billing": false,
+    "adjusts_final_revision": false,
+    "stale_active_revision": false,
+    "compared": true,
+    "every_request_attributed": true,
+    "allocation_available": true,
+    "every_line_fully_allocated": true
+  },
+  "evidence": {
+    "usage_complete": true,
+    "usage_sources": {
+      "bedrock-invocation-logs": {
+        "declared_complete": true,
+        "complete": true,
+        "incomplete_reasons": [],
+        "records": 2,
+        "accepted": 2,
+        "excluded": 0,
+        "relevant_rejections": 0
+      },
+      "litellm-east": {
+        "declared_complete": true,
+        "complete": true,
+        "incomplete_reasons": [],
+        "records": 2,
+        "accepted": 1,
+        "excluded": 1,
+        "relevant_rejections": 0
+      },
+      "litellm-keys": {
+        "declared_complete": true,
+        "complete": true,
+        "incomplete_reasons": [],
+        "records": 1,
+        "accepted": 1,
+        "excluded": 0,
+        "relevant_rejections": 0
+      }
+    },
+    "excluded": {
+      "refusal": {
+        "file": "sources/litellm/east-2026-10.jsonl",
+        "locator": "line:2",
+        "reason": "stopped_before_dispatch"
+      }
+    },
+    "relevant_rejections": {},
+    "deduplication": {
+      "observations_parsed": 4,
+      "unique_observations": 4,
+      "replays": 0,
+      "conflicting_identities": 0
+    },
+    "replays": {},
+    "consolidation": {
+      "requests": 2,
+      "correlated": 2,
+      "discrepancy": 0,
+      "single_source": 0,
+      "unresolved": 0,
+      "ambiguous": 0,
+      "distinct_requests": 0,
+      "has_unresolved": false
+    }
+  },
+  "requests": {
+    "R1": {
+      "provider_request_id": "5b1e7c40-1a2b-4c3d-8e9f-000000000001",
+      "provider_record": {
+        "file": "sources/bedrock/invocations-2026-10.jsonl.gz",
+        "locator": "line:1"
+      },
+      "gateway_record": {
+        "file": "sources/litellm/east-2026-10.jsonl",
+        "locator": "line:1"
+      },
+      "event_time": "2026-10-06T10:00:00Z",
+      "canonical_model_id": "synthetic-text-small",
+      "consolidation_status": "correlated",
+      "differing_fields": [],
+      "input_tokens": 100000,
+      "output_tokens": 25000,
+      "estimate": {
+        "status": "priced",
+        "total": "0.20",
+        "components": {
+          "input_tokens": {
+            "status": "priced",
+            "rate_card_id": "small-input-2026-01",
+            "amount": "0.10"
+          },
+          "output_tokens": {
+            "status": "priced",
+            "rate_card_id": "small-output-2026-01",
+            "amount": "0.10"
+          }
+        }
+      },
+      "ownership": {
+        "status": "attributed",
+        "reason": null,
+        "application_id": "support-assistant",
+        "evidence_class": "application_identity",
+        "mapping_ids": [
+          "own-001"
+        ],
+        "conflicting_application_ids": []
+      }
+    },
+    "R2": {
+      "provider_request_id": "5b1e7c40-1a2b-4c3d-8e9f-000000000002",
+      "provider_record": {
+        "file": "sources/bedrock/invocations-2026-10.jsonl.gz",
+        "locator": "line:2"
+      },
+      "gateway_record": {
+        "file": "sources/litellm/keys-2026-10.jsonl",
+        "locator": "line:1"
+      },
+      "event_time": "2026-10-20T15:30:00Z",
+      "canonical_model_id": "synthetic-text-small",
+      "consolidation_status": "correlated",
+      "differing_fields": [],
+      "input_tokens": 200000,
+      "output_tokens": 50000,
+      "estimate": {
+        "status": "priced",
+        "total": "0.40",
+        "components": {
+          "input_tokens": {
+            "status": "priced",
+            "rate_card_id": "small-input-2026-01",
+            "amount": "0.20"
+          },
+          "output_tokens": {
+            "status": "priced",
+            "rate_card_id": "small-output-2026-01",
+            "amount": "0.20"
+          }
+        }
+      },
+      "ownership": {
+        "status": "attributed",
+        "reason": null,
+        "application_id": "contract-analyzer",
+        "evidence_class": "provider_project",
+        "mapping_ids": [
+          "own-002"
+        ],
+        "conflicting_application_ids": []
+      }
+    }
+  },
+  "estimates": {
+    "priced_requests": 2,
+    "incomplete_requests": 0,
+    "estimated_usage_cost": "0.60"
+  },
+  "ownership": {
+    "attributed": 2,
+    "unattributed": 0,
+    "conflict": 0
+  },
+  "billing": {
+    "state": "final",
+    "complete": true,
+    "active_revision": "cur-2026-10-final",
+    "is_final": true,
+    "provisional": false,
+    "adjusts_final_revision": false,
+    "stale": false,
+    "revisions": {
+      "cur-2026-10-final": {
+        "chain_position": 1,
+        "records": 2,
+        "accepted_lines": 2,
+        "excluded": 0,
+        "relevant_rejections": 0,
+        "complete": true,
+        "applied": true,
+        "active": true,
+        "previous_revision": null,
+        "superseded_by": null,
+        "line_statuses": {
+          "final": 2
+        },
+        "replaced_source_rows": [],
+        "delivery_rejections": 0,
+        "line_identity": "charge_grain",
+        "cost_basis": null,
+        "delivery": null,
+        "charge_comparison": null
+      }
+    },
+    "lines": {
+      "small-input": {
+        "file": "sources/cur/cur2-2026-10-final.csv",
+        "locator": "row:1",
+        "line_item_type": "Usage",
+        "charge_type": "variable_usage",
+        "billing_status": "final",
+        "usage_quantity": "300000",
+        "net_amount": "0.30"
+      },
+      "small-output": {
+        "file": "sources/cur/cur2-2026-10-final.csv",
+        "locator": "row:2",
+        "line_item_type": "Usage",
+        "charge_type": "variable_usage",
+        "billing_status": "final",
+        "usage_quantity": "75000",
+        "net_amount": "0.30"
+      }
+    },
+    "actual_usage_cost": "0.60",
+    "actual_total_cost": "0.60",
+    "active_cost_basis": null
+  },
+  "financial": {
+    "comparison_available": true,
+    "comparison_unavailable_reason": null,
+    "period": {
+      "status": "compared",
+      "usage_complete": true,
+      "is_final": true,
+      "estimated_usage_cost": "0.60",
+      "actual_usage_cost": "0.60",
+      "actual_total_cost": "0.60",
+      "comparison": {
+        "status": "matched",
+        "variance_amount": "0",
+        "variance_percent": "0"
+      }
+    },
+    "bridge": {
+      "identified_lines": [],
+      "unclassified_lines": [],
+      "identified_amount": "0",
+      "unclassified_amount": "0",
+      "usage_difference": "0",
+      "total_difference": "0",
+      "residual_amount": "0",
+      "usage_within_tolerance": true,
+      "requires_review": false
+    }
+  },
+  "allocation": {
+    "revision": "cur-2026-10-final",
+    "monetary_unit": "0.01",
+    "total_amount": "0.60",
+    "allocated_total": "0.60",
+    "unallocated_total": "0",
+    "basis": {
+      "method": "pooled_estimated_cost_share",
+      "usable": true,
+      "blocking_reasons": [],
+      "owner_weights": {
+        "contract-analyzer": "0.40",
+        "support-assistant": "0.20"
+      },
+      "unattributed_weight": "0",
+      "conflict_weight": "0",
+      "total_weight": "0.60"
+    },
+    "lines": {
+      "small-input": {
+        "kind": "usage_weighted",
+        "outcome": "allocated",
+        "shares": {
+          "contract-analyzer": "0.20",
+          "support-assistant": "0.10"
+        },
+        "unallocated": "0",
+        "unallocated_reasons": []
+      },
+      "small-output": {
+        "kind": "usage_weighted",
+        "outcome": "allocated",
+        "shares": {
+          "contract-analyzer": "0.20",
+          "support-assistant": "0.10"
+        },
+        "unallocated": "0",
+        "unallocated_reasons": []
+      }
+    },
+    "by_owner": {
+      "contract-analyzer": {
+        "direct": "0",
+        "usage_weighted": "0.40",
+        "total": "0.40"
+      },
+      "support-assistant": {
+        "direct": "0",
+        "usage_weighted": "0.20",
+        "total": "0.20"
+      }
+    }
+  },
+  "summary_contains": [
+    "Financial review: not required",
+    "Billing: final bill cur-2026-10-final"
+  ],
+  "markdown_contains": [
+    "from the gateway namespace `litellm-east`",
+    "from the gateway namespace `litellm-keys`",
+    "These are declarations the evidence cannot verify."
+  ]
+}

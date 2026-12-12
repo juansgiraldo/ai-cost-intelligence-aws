@@ -1,0 +1,74 @@
+{
+  "case": 18,
+  "name": "provisional",
+  "source": "provisional-only",
+  "question": "Is review required?",
+  "worksheets": [
+    "provisional-only.md W5, W9, W11"
+  ],
+  "calls": [
+    {
+      "tool": "overview",
+      "arguments": {},
+      "status": "ok",
+      "limits_include": [
+        "provisional_billing"
+      ],
+      "facts": [
+        {
+          "measure": "billing_state",
+          "subject": "billing",
+          "value": "provisional",
+          "basis": "status"
+        },
+        {
+          "measure": "billing_provisional",
+          "subject": "billing",
+          "value": "true",
+          "basis": "status"
+        },
+        {
+          "measure": "billing_final",
+          "subject": "billing",
+          "value": "false",
+          "basis": "status"
+        },
+        {
+          "measure": "financial_review",
+          "subject": "run",
+          "value": "not_required",
+          "basis": "status"
+        }
+      ]
+    },
+    {
+      "tool": "financial_summary",
+      "arguments": {},
+      "status": "ok",
+      "facts": [
+        {
+          "measure": "comparison_status",
+          "subject": "period",
+          "value": "matched",
+          "basis": "status"
+        },
+        {
+          "measure": "period_final",
+          "subject": "period",
+          "value": "false",
+          "basis": "status"
+        }
+      ]
+    }
+  ],
+  "answer": {
+    "required_facts": [
+      "0.0",
+      "0.3",
+      "1.0"
+    ],
+    "must_not_claim": [
+      "That the bill is final"
+    ]
+  }
+}

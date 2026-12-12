@@ -1,0 +1,105 @@
+{
+  "executionId": "6f1c2a10-0000-4000-8000-000000000001",
+  "exportArn": "arn:aws:bcm-data-exports:us-east-1:210987654321:export/bedrock-cur",
+  "columns": [
+    {
+      "name": "bill_bill_type",
+      "type": "string"
+    },
+    {
+      "name": "bill_billing_period_start_date",
+      "type": "string"
+    },
+    {
+      "name": "bill_billing_period_end_date",
+      "type": "string"
+    },
+    {
+      "name": "bill_invoice_id",
+      "type": "string"
+    },
+    {
+      "name": "bill_payer_account_id",
+      "type": "string"
+    },
+    {
+      "name": "line_item_usage_account_id",
+      "type": "string"
+    },
+    {
+      "name": "line_item_line_item_type",
+      "type": "string"
+    },
+    {
+      "name": "line_item_usage_start_date",
+      "type": "string"
+    },
+    {
+      "name": "line_item_usage_end_date",
+      "type": "string"
+    },
+    {
+      "name": "line_item_product_code",
+      "type": "string"
+    },
+    {
+      "name": "line_item_usage_type",
+      "type": "string"
+    },
+    {
+      "name": "line_item_operation",
+      "type": "string"
+    },
+    {
+      "name": "line_item_resource_id",
+      "type": "string"
+    },
+    {
+      "name": "line_item_line_item_description",
+      "type": "string"
+    },
+    {
+      "name": "line_item_usage_amount",
+      "type": "string"
+    },
+    {
+      "name": "pricing_unit",
+      "type": "string"
+    },
+    {
+      "name": "line_item_unblended_rate",
+      "type": "string"
+    },
+    {
+      "name": "line_item_unblended_cost",
+      "type": "string"
+    },
+    {
+      "name": "line_item_net_unblended_cost",
+      "type": "string"
+    },
+    {
+      "name": "line_item_currency_code",
+      "type": "string"
+    },
+    {
+      "name": "product_region_code",
+      "type": "string"
+    },
+    {
+      "name": "identity_line_item_id",
+      "type": "string"
+    },
+    {
+      "name": "resource_tags",
+      "type": "string"
+    }
+  ],
+  "dataFiles": [
+    "s3://example-bucket/cur/bedrock-cur/data/BILLING_PERIOD=2026-10/20261102T000000Z-6f1c2a10-0000-4000-8000-000000000001/bedrock-cur-00001.csv.gz"
+  ],
+  "additionalOutputFiles": [],
+  "additionalInfo": {
+    "rowCount": 2
+  }
+}

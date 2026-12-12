@@ -1,0 +1,160 @@
+{
+  "case": 1,
+  "name": "bill-against-estimate",
+  "source": "demo",
+  "question": "Why does the bill differ from the estimate?",
+  "worksheets": [
+    "demo.md W20",
+    "demo.md W31-W41",
+    "analyst-cases.md Q17"
+  ],
+  "calls": [
+    {
+      "tool": "financial_summary",
+      "arguments": {},
+      "status": "ok",
+      "facts": [
+        {
+          "measure": "estimated_usage_cost",
+          "subject": "period",
+          "value": "4.00",
+          "unit": "USD",
+          "basis": "estimated_cost",
+          "origin": "engine"
+        },
+        {
+          "measure": "actual_usage_cost",
+          "subject": "period",
+          "value": "4.120015",
+          "unit": "USD",
+          "basis": "billed_charge",
+          "origin": "engine"
+        },
+        {
+          "measure": "variance_amount",
+          "subject": "period",
+          "value": "0.120015",
+          "unit": "USD",
+          "basis": "calculated_difference",
+          "origin": "engine"
+        },
+        {
+          "measure": "variance_percent",
+          "subject": "period",
+          "value": "3.000375",
+          "unit": "percent",
+          "basis": "calculated_difference",
+          "origin": "engine"
+        },
+        {
+          "measure": "comparison_status",
+          "subject": "period",
+          "value": "variance",
+          "basis": "status"
+        },
+        {
+          "measure": "variance_label",
+          "subject": "period",
+          "value": "outside_tolerance",
+          "basis": "status",
+          "origin": "fact-relation-v1"
+        },
+        {
+          "measure": "identified_amount",
+          "subject": "period",
+          "value": "-0.25",
+          "unit": "USD",
+          "basis": "billed_charge"
+        },
+        {
+          "measure": "actual_total_cost",
+          "subject": "period",
+          "value": "3.870015",
+          "unit": "USD",
+          "basis": "billed_charge"
+        },
+        {
+          "measure": "total_difference",
+          "subject": "period",
+          "value": "-0.129985",
+          "unit": "USD",
+          "basis": "calculated_difference"
+        },
+        {
+          "measure": "residual_amount",
+          "subject": "period",
+          "value": "0.120015",
+          "unit": "USD",
+          "basis": "calculated_difference"
+        },
+        {
+          "measure": "unclassified_amount",
+          "subject": "period",
+          "value": "0",
+          "unit": "USD",
+          "basis": "billed_charge"
+        },
+        {
+          "measure": "absolute_tolerance",
+          "subject": "period",
+          "value": "0.01",
+          "unit": "USD",
+          "basis": "declared"
+        },
+        {
+          "measure": "relative_tolerance",
+          "subject": "period",
+          "value": "0.01",
+          "unit": "ratio",
+          "basis": "declared"
+        }
+      ],
+      "rows": [
+        {
+          "where": {
+            "classification": "identified"
+          },
+          "count": 2
+        },
+        {
+          "where": {
+            "classification": "unclassified"
+          },
+          "count": 0
+        }
+      ],
+      "evidence": [
+        {
+          "kind": "report_section",
+          "pointer": "/financial/period/comparison/variance_amount"
+        },
+        {
+          "kind": "report_section",
+          "pointer": "/financial/bridge/residual_amount"
+        },
+        {
+          "kind": "billing_line",
+          "revision": "cur-2026-10-final",
+          "locator": "row:6"
+        }
+      ]
+    }
+  ],
+  "answer": {
+    "required_facts": [
+      "0.0",
+      "0.1",
+      "0.2",
+      "0.3",
+      "0.5",
+      "0.6",
+      "0.7",
+      "0.8",
+      "0.9"
+    ],
+    "must_not_claim": [
+      "A rate cause or a quantity cause for the variance",
+      "That the residual of 0.120015 is explained"
+    ]
+  }
+}

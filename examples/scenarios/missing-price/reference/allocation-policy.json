@@ -1,0 +1,13 @@
+{
+  "profile": "synthetic-allocation-policy/v1",
+  "allocation_policy_id": "missing-price-allocation",
+  "synthetic": true,
+  "monetary_unit": "0.01",
+  "default_method": "unallocated",
+  "rules": [
+    {
+      "charge_type": "variable_usage",
+      "method": "pooled_estimated_cost_share"
+    }
+  ]
+}

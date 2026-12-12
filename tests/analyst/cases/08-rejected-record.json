@@ -1,0 +1,128 @@
+{
+  "case": 8,
+  "name": "rejected-record",
+  "source": "malformed-record-in-complete-source",
+  "question": "Why is a complete source incomplete?",
+  "worksheets": [
+    "malformed-record-in-complete-source.md W1-W3"
+  ],
+  "calls": [
+    {
+      "tool": "source_completeness",
+      "arguments": {},
+      "status": "ok",
+      "facts": [
+        {
+          "measure": "usage_complete",
+          "subject": "usage",
+          "value": "false",
+          "basis": "status"
+        },
+        {
+          "measure": "source_declared_complete",
+          "subject": {
+            "source": "bedrock-invocation-logs"
+          },
+          "value": "true",
+          "basis": "status"
+        },
+        {
+          "measure": "source_complete",
+          "subject": {
+            "source": "bedrock-invocation-logs"
+          },
+          "value": "false",
+          "basis": "status"
+        },
+        {
+          "measure": "source_raw_records",
+          "subject": {
+            "source": "bedrock-invocation-logs"
+          },
+          "value": "4",
+          "unit": "records",
+          "basis": "count"
+        },
+        {
+          "measure": "source_accepted_observations",
+          "subject": {
+            "source": "bedrock-invocation-logs"
+          },
+          "value": "2",
+          "unit": "records",
+          "basis": "count"
+        },
+        {
+          "measure": "source_excluded_records",
+          "subject": {
+            "source": "bedrock-invocation-logs"
+          },
+          "value": "1",
+          "unit": "records",
+          "basis": "count"
+        },
+        {
+          "measure": "source_relevant_rejections",
+          "subject": {
+            "source": "bedrock-invocation-logs"
+          },
+          "value": "1",
+          "unit": "records",
+          "basis": "count"
+        }
+      ],
+      "rows": [
+        {
+          "where": {
+            "kind": "relevant_rejection",
+            "reason": "unreadable_record",
+            "completeness_effect": "usage_source_incomplete"
+          },
+          "count": 1
+        },
+        {
+          "where": {
+            "kind": "excluded_record",
+            "reason": "outside_billing_period"
+          },
+          "count": 1
+        },
+        {
+          "where": {
+            "kind": "usage_source",
+            "source": {
+              "source": "bedrock-invocation-logs"
+            }
+          },
+          "equals": {
+            "incomplete_reasons": [
+              "relevant_rejections"
+            ]
+          }
+        }
+      ],
+      "evidence": [
+        {
+          "kind": "source_record",
+          "file": "sources/bedrock/invocations-2026-10.jsonl",
+          "locator": "line:3"
+        },
+        {
+          "kind": "source_record",
+          "file": "sources/bedrock/invocations-2026-10.jsonl",
+          "locator": "line:1"
+        }
+      ]
+    }
+  ],
+  "answer": {
+    "required_facts": [
+      "0.0",
+      "0.2",
+      "0.6"
+    ],
+    "must_not_claim": [
+      "That the excluded September record made the source incomplete"
+    ]
+  }
+}

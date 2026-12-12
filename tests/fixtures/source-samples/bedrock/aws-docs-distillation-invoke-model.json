@@ -1,0 +1,36 @@
+{
+    "schemaType": "ModelInvocationLog",
+    "schemaVersion": "1.0",
+    "timestamp": "2024-09-11T17:16:18Z",
+    "accountId": "XXXXX",
+    "identity": {
+        "arn": "arn:aws:sts::XXXXXXX:assumed-role/Admin/XXXXXX"
+    },
+    "region": "us-east-1",
+    "requestId": "7ee514f3-9eff-467c-af75-8fd564ce58e5",
+    "operation": "InvokeModel",
+    "modelId": "meta.llama3-1-405b-instruct-v1:0",
+    "input": {
+        "inputContentType": "application/json",
+        "inputBodyJson": {
+            "prompt": "story of two dogs",
+            "max_tokens_to_sample": 300
+        },
+        "inputTokenCount": 13
+    },
+    "output": {
+        "outputContentType": "application/json",
+        "outputBodyJson": {
+            "type": "completion",
+            "completion": " Here is a story about two dogs:\n\nRex and Charlie were best friends who lived next door to each other. Every morning, their owners would let them out into the backyard to play. Rex was a golden retriever with long, shaggy fur. He loved to run and chase sticks. Charlie was a corgi with short legs and a big smile. He was happy just sniffing the grass and rolling around. \n\nThe two dogs spent every day playing together. Rex would grab a stick and bring it over to Charlie, wagging his tail excitedly. Charlie would take the other end of the stick in his mouth and they'd have a friendly game of tug-of-war. After tiring themselves out, they'd flop down in the warm sunshine for a nap. \n\nAt lunchtime, their owners would call them in for food. Rex would gobble up his kibble hungrily while Charlie ate his at a more leisurely pace. After lunch, it was right back outside for more playtime. The afternoon sunbeams would light up their fur as they chased each other around the yard. \n\nWhen it started getting late, their owners called them in for the night. Rex and Charlie would head inside, tired but happy after another fun day of play. After slurping up fresh water from their bowls, they'd curl up on their beds, Rex's fluffy golden tail tucked over his nose and little",
+            "stop_reason": "max_tokens",
+            "stop": null
+        },
+        "outputTokenCount": 300
+    },
+    "requestMetadata": {
+        "project": "CustomerService",
+        "intent": "ComplaintResolution",
+        "priority": "High"
+    }
+}

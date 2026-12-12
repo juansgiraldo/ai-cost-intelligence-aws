@@ -1,0 +1,107 @@
+{
+  "case": 14,
+  "name": "corrected-bill",
+  "source": "correction-after-final",
+  "question": "What changed when the correction arrived?",
+  "worksheets": [
+    "billing-differences.md W5",
+    "correction-after-final.md W6-W9, W15"
+  ],
+  "calls": [
+    {
+      "tool": "revision_difference",
+      "arguments": {},
+      "status": "ok",
+      "limits_include": [
+        "adjusted_billing"
+      ],
+      "facts": [
+        {
+          "measure": "bill_total",
+          "subject": {
+            "revision": "cur-2026-10-final"
+          },
+          "value": "0.62",
+          "unit": "USD",
+          "basis": "billed_charge",
+          "origin": "billing-revision-difference-v1"
+        },
+        {
+          "measure": "bill_total",
+          "subject": {
+            "revision": "cur-2026-10-correction"
+          },
+          "value": "0.60",
+          "unit": "USD",
+          "basis": "billed_charge",
+          "origin": "billing-revision-difference-v1"
+        },
+        {
+          "measure": "bill_difference",
+          "subject": {
+            "revision": "cur-2026-10-correction"
+          },
+          "qualifier": {
+            "revision": "cur-2026-10-final"
+          },
+          "value": "-0.02",
+          "unit": "USD",
+          "basis": "calculated_difference",
+          "origin": "billing-revision-difference-v1"
+        },
+        {
+          "measure": "charge_type_change",
+          "subject": {
+            "revision": "cur-2026-10-correction"
+          },
+          "qualifier": "variable_usage",
+          "value": "-0.02",
+          "unit": "USD",
+          "basis": "calculated_difference",
+          "origin": "billing-revision-difference-v1"
+        }
+      ],
+      "values": [
+        {
+          "measure": "charge_key_change",
+          "values": [
+            "0",
+            "-0.02"
+          ]
+        }
+      ]
+    },
+    {
+      "tool": "overview",
+      "arguments": {},
+      "status": "ok",
+      "facts": [
+        {
+          "measure": "billing_state",
+          "subject": "billing",
+          "value": "adjusted",
+          "basis": "status"
+        },
+        {
+          "measure": "financial_review",
+          "subject": "run",
+          "value": "not_required",
+          "basis": "status"
+        }
+      ]
+    }
+  ],
+  "answer": {
+    "required_facts": [
+      "0.0",
+      "0.1",
+      "0.2",
+      "1.0",
+      "1.1"
+    ],
+    "must_not_claim": [
+      "That a correction is an error",
+      "That a correction is a review reason"
+    ]
+  }
+}

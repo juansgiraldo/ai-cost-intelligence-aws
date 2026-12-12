@@ -1,0 +1,37 @@
+{
+  "profile": "synthetic-ownership-references/v1",
+  "ownership_version": "delivered-litellm-gateway-ownership",
+  "synthetic": true,
+  "mappings": [
+    {
+      "mapping_id": "own-001",
+      "evidence_class": "application_identity",
+      "evidence_key": "support-assistant",
+      "application_id": "support-assistant",
+      "product_id": "customer-support",
+      "team_id": "customer-care",
+      "effective_from": "2026-01-01T00:00:00Z",
+      "effective_to": null
+    },
+    {
+      "mapping_id": "own-002",
+      "evidence_class": "provider_project",
+      "evidence_key": "api_key:litellm-keys/a740cb1792909c1643da5c1b20b1ec9c3cf14341ee644e3880b913e3aa16c40d",
+      "application_id": "contract-analyzer",
+      "product_id": "contract-review",
+      "team_id": "legal-operations",
+      "effective_from": "2026-01-01T00:00:00Z",
+      "effective_to": null
+    },
+    {
+      "mapping_id": "own-003",
+      "evidence_class": "tag",
+      "evidence_key": "declared_application_id=contract-analyzer",
+      "application_id": "contract-analyzer",
+      "product_id": "contract-review",
+      "team_id": "legal-operations",
+      "effective_from": "2026-01-01T00:00:00Z",
+      "effective_to": null
+    }
+  ]
+}

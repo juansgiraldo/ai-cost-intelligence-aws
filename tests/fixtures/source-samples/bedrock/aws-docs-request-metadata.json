@@ -1,0 +1,17 @@
+{
+    "schemaType": "ModelInvocationLog",
+    "schemaVersion": "1.0",
+    "timestamp": "2024-01-15T12:00:00Z",
+    "accountId": "123456789012",
+    "region": "us-east-1",
+    "requestId": "abcd1234-5678-efgh-ijkl-mnopqrstuvwx",
+    "operation": "InvokeModel",
+    "modelId": "anthropic.claude-3-haiku-20240307-v1:0",
+    "requestMetadata": {
+        "team": "orchestrator",
+        "environment": "preview-test",
+        "test_case": "invoke_model_sync"
+    },
+    "input":  { "...": "..." },
+    "output": { "...": "..." }
+}

@@ -1,0 +1,430 @@
+{
+  "format": "expected-results/v1",
+  "scenario_id": "demo-bedrock-2026-10",
+  "manifest": "src/ai_cost_intelligence/demo_data/scenario.json",
+  "worksheet": "tests/expected/demo.md",
+  "currency": "USD",
+  "evidence": {
+    "usage_sources": {
+      "bedrock-invocation-logs": {
+        "records": 9,
+        "accepted": 8,
+        "excluded": 1,
+        "relevant_rejections": 0,
+        "complete": true
+      },
+      "litellm-gateway": {
+        "records": 6,
+        "accepted": 5,
+        "excluded": 1,
+        "relevant_rejections": 0,
+        "complete": true
+      }
+    },
+    "usage_complete": true,
+    "excluded": {
+      "bedrock-previous-month": {
+        "file": "sources/bedrock/invocations-2026-10-a.jsonl",
+        "locator": "line:1",
+        "reason": "outside_billing_period"
+      },
+      "gateway-other-provider": {
+        "file": "sources/litellm/gateway-events-2026-10.jsonl",
+        "locator": "line:2",
+        "reason": "other_provider"
+      },
+      "provisional-other-service": {
+        "file": "sources/cur/cur2-2026-10-provisional.csv",
+        "locator": "row:5",
+        "reason": "other_service"
+      },
+      "final-other-service": {
+        "file": "sources/cur/cur2-2026-10-final.csv",
+        "locator": "row:3",
+        "reason": "other_service"
+      }
+    },
+    "relevant_rejections": {},
+    "deduplication": {
+      "accepted": 12,
+      "replays": 1,
+      "conflicts": 0
+    },
+    "replays": {
+      "R2": {
+        "kept": {
+          "file": "sources/bedrock/invocations-2026-10-a.jsonl",
+          "locator": "line:3"
+        },
+        "replay": {
+          "file": "sources/bedrock/invocations-2026-10-b.jsonl",
+          "locator": "line:1"
+        }
+      }
+    }
+  },
+  "requests": {
+    "R1": {
+      "provider_request_id": "3f9a1c52-6b1e-4d0a-9c11-000000000001",
+      "provider_record": {"file": "sources/bedrock/invocations-2026-10-a.jsonl", "locator": "line:2"},
+      "gateway_record": {"file": "sources/litellm/gateway-events-2026-10.jsonl", "locator": "line:1"},
+      "event_time": "2026-10-03T14:05:11Z",
+      "canonical_model_id": "synthetic-text-small",
+      "consolidation_status": "correlated",
+      "differing_fields": [],
+      "input_tokens": 150000,
+      "output_tokens": 32000,
+      "input_rate_id": "demo-small-input-2026-01",
+      "input_amount": "0.12",
+      "output_rate_id": "demo-small-output-2026-01",
+      "output_amount": "0.128",
+      "estimate_status": "priced",
+      "estimate_total": "0.248",
+      "owner": "support-assistant",
+      "attribution_status": "attributed",
+      "attribution_class": "application_identity",
+      "mapping_id": "own-001"
+    },
+    "R2": {
+      "provider_request_id": "3f9a1c52-6b1e-4d0a-9c11-000000000002",
+      "provider_record": {"file": "sources/bedrock/invocations-2026-10-a.jsonl", "locator": "line:3"},
+      "gateway_record": {"file": "sources/litellm/gateway-events-2026-10.jsonl", "locator": "line:3"},
+      "event_time": "2026-10-09T09:42:37Z",
+      "canonical_model_id": "synthetic-text-small",
+      "consolidation_status": "correlated",
+      "differing_fields": [],
+      "input_tokens": 240000,
+      "output_tokens": 50000,
+      "input_rate_id": "demo-small-input-2026-01",
+      "input_amount": "0.192",
+      "output_rate_id": "demo-small-output-2026-01",
+      "output_amount": "0.2",
+      "estimate_status": "priced",
+      "estimate_total": "0.392",
+      "owner": "support-assistant",
+      "attribution_status": "attributed",
+      "attribution_class": "application_identity",
+      "mapping_id": "own-001"
+    },
+    "R3": {
+      "provider_request_id": "3f9a1c52-6b1e-4d0a-9c11-000000000003",
+      "provider_record": {"file": "sources/bedrock/invocations-2026-10-a.jsonl", "locator": "line:4"},
+      "gateway_record": {"file": "sources/litellm/gateway-events-2026-10.jsonl", "locator": "line:4"},
+      "event_time": "2026-10-14T16:20:03Z",
+      "canonical_model_id": "synthetic-text-large",
+      "consolidation_status": "discrepancy",
+      "differing_fields": ["output_tokens"],
+      "gateway_output_tokens": 15200,
+      "input_tokens": 40000,
+      "output_tokens": 16000,
+      "input_rate_id": "demo-large-input-2026-01",
+      "input_amount": "0.12",
+      "output_rate_id": "demo-large-output-2026-01",
+      "output_amount": "0.24",
+      "estimate_status": "priced",
+      "estimate_total": "0.36",
+      "owner": "support-assistant",
+      "attribution_status": "attributed",
+      "attribution_class": "application_identity",
+      "mapping_id": "own-001"
+    },
+    "R4": {
+      "provider_request_id": "3f9a1c52-6b1e-4d0a-9c11-000000000004",
+      "provider_record": {"file": "sources/bedrock/invocations-2026-10-a.jsonl", "locator": "line:5"},
+      "gateway_record": {"file": "sources/litellm/gateway-events-2026-10.jsonl", "locator": "line:5"},
+      "event_time": "2026-10-18T11:11:48Z",
+      "canonical_model_id": "synthetic-text-large",
+      "consolidation_status": "correlated",
+      "differing_fields": [],
+      "input_tokens": 300000,
+      "output_tokens": 20000,
+      "input_rate_id": "demo-large-input-2026-01",
+      "input_amount": "0.9",
+      "output_rate_id": "demo-large-output-2026-01",
+      "output_amount": "0.3",
+      "estimate_status": "priced",
+      "estimate_total": "1.2",
+      "owner": "contract-analyzer",
+      "attribution_status": "attributed",
+      "attribution_class": "application_identity",
+      "mapping_id": "own-002"
+    },
+    "R5": {
+      "provider_request_id": "3f9a1c52-6b1e-4d0a-9c11-000000000005",
+      "provider_record": {"file": "sources/bedrock/invocations-2026-10-b.jsonl", "locator": "line:2"},
+      "gateway_record": {"file": "sources/litellm/gateway-events-2026-10.jsonl", "locator": "line:6"},
+      "event_time": "2026-10-22T13:30:22Z",
+      "canonical_model_id": "synthetic-text-small",
+      "consolidation_status": "correlated",
+      "differing_fields": [],
+      "input_tokens": 500000,
+      "output_tokens": 100000,
+      "input_rate_id": "demo-small-input-2026-10-20",
+      "input_amount": "0.3",
+      "output_rate_id": "demo-small-output-2026-01",
+      "output_amount": "0.4",
+      "estimate_status": "priced",
+      "estimate_total": "0.7",
+      "owner": "contract-analyzer",
+      "attribution_status": "attributed",
+      "attribution_class": "application_identity",
+      "mapping_id": "own-002"
+    },
+    "R6": {
+      "provider_request_id": "3f9a1c52-6b1e-4d0a-9c11-000000000006",
+      "provider_record": {"file": "sources/bedrock/invocations-2026-10-b.jsonl", "locator": "line:3"},
+      "gateway_record": null,
+      "event_time": "2026-10-27T02:15:09Z",
+      "canonical_model_id": "synthetic-text-large",
+      "consolidation_status": "single_source",
+      "differing_fields": [],
+      "input_tokens": 200000,
+      "output_tokens": 20000,
+      "input_rate_id": "demo-large-input-2026-01",
+      "input_amount": "0.6",
+      "output_rate_id": "demo-large-output-2026-01",
+      "output_amount": "0.3",
+      "estimate_status": "priced",
+      "estimate_total": "0.9",
+      "owner": "contract-analyzer",
+      "attribution_status": "attributed",
+      "attribution_class": "caller_identity",
+      "mapping_id": "own-003"
+    },
+    "R7": {
+      "provider_request_id": "3f9a1c52-6b1e-4d0a-9c11-000000000007",
+      "provider_record": {"file": "sources/bedrock/invocations-2026-10-b.jsonl", "locator": "line:4"},
+      "gateway_record": null,
+      "event_time": "2026-10-29T19:47:55Z",
+      "canonical_model_id": "synthetic-text-small",
+      "consolidation_status": "single_source",
+      "differing_fields": [],
+      "input_tokens": 100000,
+      "output_tokens": 35000,
+      "input_rate_id": "demo-small-input-2026-10-20",
+      "input_amount": "0.06",
+      "output_rate_id": "demo-small-output-2026-01",
+      "output_amount": "0.14",
+      "estimate_status": "priced",
+      "estimate_total": "0.2",
+      "owner": null,
+      "attribution_status": "unattributed",
+      "attribution_class": null,
+      "mapping_id": null
+    }
+  },
+  "consolidation": {
+    "groups": 7,
+    "correlated": 4,
+    "discrepancy": 1,
+    "single_source": 2,
+    "unresolved": 0,
+    "ambiguous": 0,
+    "distinct_requests": 0,
+    "has_unresolved": false
+  },
+  "estimates": {
+    "priced_requests": 7,
+    "incomplete_requests": 0,
+    "estimated_usage_cost": "4.00"
+  },
+  "billing": {
+    "revisions": {
+      "cur-2026-10-provisional": {
+        "chain_position": 1,
+        "records": 6,
+        "accepted_lines": 5,
+        "excluded": 1,
+        "relevant_rejections": 0,
+        "complete": true,
+        "final": false,
+        "applied": true,
+        "previous_revision": null,
+        "removed_lines": [],
+        "superseded_by": "cur-2026-10-final",
+        "line_statuses": {"provisional": 5},
+        "total": "4.870015"
+      },
+      "cur-2026-10-final": {
+        "chain_position": 2,
+        "records": 7,
+        "accepted_lines": 6,
+        "excluded": 1,
+        "relevant_rejections": 0,
+        "complete": true,
+        "final": true,
+        "applied": true,
+        "previous_revision": "cur-2026-10-provisional",
+        "removed_lines": [
+          {"file": "sources/cur/cur2-2026-10-provisional.csv", "locator": "row:1"},
+          {"file": "sources/cur/cur2-2026-10-provisional.csv", "locator": "row:2"},
+          {"file": "sources/cur/cur2-2026-10-provisional.csv", "locator": "row:3"},
+          {"file": "sources/cur/cur2-2026-10-provisional.csv", "locator": "row:4"}
+        ],
+        "superseded_by": null,
+        "line_statuses": {"final": 6},
+        "total": "3.870015"
+      }
+    },
+    "active_revision": "cur-2026-10-final",
+    "is_final": true,
+    "provisional_billing": false,
+    "adjusts_final_revision": false,
+    "stale_active_revision": false,
+    "lines": {
+      "small-input": {
+        "locator": "row:1",
+        "line_item_type": "Usage",
+        "charge_type": "variable_usage",
+        "billing_status": "final",
+        "usage_quantity": "990000",
+        "net_amount": "0.792"
+      },
+      "small-output": {
+        "locator": "row:2",
+        "line_item_type": "Usage",
+        "charge_type": "variable_usage",
+        "billing_status": "final",
+        "usage_quantity": "217000",
+        "net_amount": "0.868"
+      },
+      "large-input": {
+        "locator": "row:4",
+        "line_item_type": "Usage",
+        "charge_type": "variable_usage",
+        "billing_status": "final",
+        "usage_quantity": "540000",
+        "net_amount": "1.62"
+      },
+      "large-output": {
+        "locator": "row:5",
+        "line_item_type": "Usage",
+        "charge_type": "variable_usage",
+        "billing_status": "final",
+        "usage_quantity": "56001",
+        "net_amount": "0.840015"
+      },
+      "fee": {
+        "locator": "row:6",
+        "line_item_type": "Fee",
+        "charge_type": "fee",
+        "billing_status": "final",
+        "usage_quantity": "1",
+        "net_amount": "0.75"
+      },
+      "credit": {
+        "locator": "row:7",
+        "line_item_type": "Credit",
+        "charge_type": "credit",
+        "billing_status": "final",
+        "usage_quantity": null,
+        "net_amount": "-1.00"
+      }
+    },
+    "actual_usage_cost": "4.120015",
+    "charges_by_type": {
+      "variable_usage": "4.120015",
+      "fee": "0.75",
+      "credit": "-1.00"
+    },
+    "actual_total_cost": "3.870015"
+  },
+  "period": {
+    "status": "compared",
+    "usage_complete": true,
+    "is_final": true,
+    "estimated_cost": "4.00",
+    "actual_usage_cost": "4.120015",
+    "actual_total_cost": "3.870015",
+    "comparison_status": "variance",
+    "variance_amount": "0.120015",
+    "variance_percent": "3.000375",
+    "absolute_tolerance": "0.01",
+    "relative_tolerance": "0.01"
+  },
+  "bridge": {
+    "identified_lines": ["credit", "fee"],
+    "unclassified_lines": [],
+    "identified_amount": "-0.25",
+    "unclassified_amount": "0",
+    "usage_difference": "0.120015",
+    "total_difference": "-0.129985",
+    "residual_amount": "0.120015",
+    "usage_within_tolerance": false,
+    "requires_review": true
+  },
+  "review": {
+    "requires_review": true,
+    "reasons": ["consolidation_discrepancy", "usage_variance_outside_tolerance"]
+  },
+  "attribution": {
+    "attributed": 6,
+    "unattributed": 1,
+    "conflict": 0,
+    "estimate_by_owner": {
+      "contract-analyzer": "2.80",
+      "support-assistant": "1.00"
+    },
+    "unattributed_estimate": "0.20"
+  },
+  "allocation": {
+    "allocation_policy_id": "demo-allocation-2026-10",
+    "monetary_unit": "0.000001",
+    "usage_weights": {
+      "contract-analyzer": "2.80",
+      "support-assistant": "1.00",
+      "unowned": "0.20"
+    },
+    "lines": {
+      "small-input": {
+        "method": "usage_weighted",
+        "basis": "pooled_estimated_cost_share",
+        "shares": {"contract-analyzer": "0.5544", "support-assistant": "0.198"},
+        "unallocated": "0.0396",
+        "unallocated_reasons": ["unattributed_usage"]
+      },
+      "small-output": {
+        "method": "usage_weighted",
+        "basis": "pooled_estimated_cost_share",
+        "shares": {"contract-analyzer": "0.6076", "support-assistant": "0.217"},
+        "unallocated": "0.0434",
+        "unallocated_reasons": ["unattributed_usage"]
+      },
+      "large-input": {
+        "method": "usage_weighted",
+        "basis": "pooled_estimated_cost_share",
+        "shares": {"contract-analyzer": "1.134", "support-assistant": "0.405"},
+        "unallocated": "0.081",
+        "unallocated_reasons": ["unattributed_usage"]
+      },
+      "large-output": {
+        "method": "usage_weighted",
+        "basis": "pooled_estimated_cost_share",
+        "shares": {"contract-analyzer": "0.58801", "support-assistant": "0.210004"},
+        "unallocated": "0.042001",
+        "unallocated_reasons": ["unattributed_usage"]
+      },
+      "fee": {
+        "method": "direct",
+        "basis": "direct_by_tag",
+        "mapping_id": "own-005",
+        "shares": {"contract-analyzer": "0.75"},
+        "unallocated": "0",
+        "unallocated_reasons": []
+      },
+      "credit": {
+        "method": "unallocated",
+        "basis": "default_method",
+        "shares": {},
+        "unallocated": "-1.00",
+        "unallocated_reasons": ["policy_unallocated"]
+      }
+    },
+    "by_owner": {
+      "contract-analyzer": {"direct": "0.75", "usage_weighted": "2.88401", "total": "3.63401"},
+      "support-assistant": {"direct": "0", "usage_weighted": "1.030004", "total": "1.030004"}
+    },
+    "allocated_total": "4.664014",
+    "unallocated_total": "-0.793999"
+  }
+}

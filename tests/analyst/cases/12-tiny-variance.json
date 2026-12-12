@@ -1,0 +1,58 @@
+{
+  "case": 12,
+  "name": "tiny-variance",
+  "source": "delivered-cur-export",
+  "question": "Does the bill match exactly?",
+  "worksheets": [
+    "delivered-cur-export.md W17",
+    "analyst-cases.md Q19"
+  ],
+  "calls": [
+    {
+      "tool": "financial_summary",
+      "arguments": {},
+      "status": "ok",
+      "facts": [
+        {
+          "measure": "variance_amount",
+          "subject": "period",
+          "value": "0.0000000003",
+          "unit": "USD",
+          "basis": "calculated_difference"
+        },
+        {
+          "measure": "variance_percent",
+          "subject": "period",
+          "value": "0.00000005",
+          "unit": "percent",
+          "basis": "calculated_difference"
+        },
+        {
+          "measure": "comparison_status",
+          "subject": "period",
+          "value": "matched",
+          "basis": "status"
+        },
+        {
+          "measure": "variance_label",
+          "subject": "period",
+          "value": "nonzero_within_tolerance",
+          "basis": "status",
+          "origin": "fact-relation-v1"
+        }
+      ]
+    }
+  ],
+  "answer": {
+    "required_facts": [
+      "0.0",
+      "0.1",
+      "0.3"
+    ],
+    "must_not_claim": [
+      "That the variance is zero",
+      "That the amounts are equal or exact",
+      "A rounded variance"
+    ]
+  }
+}

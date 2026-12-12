@@ -1,0 +1,103 @@
+{
+  "case": 7,
+  "name": "incomplete-usage",
+  "source": "usage-declared-incomplete",
+  "question": "How far does the bill exceed usage?",
+  "worksheets": [
+    "usage-declared-incomplete.md W1, W8-W10, W14-W16"
+  ],
+  "calls": [
+    {
+      "tool": "financial_summary",
+      "arguments": {},
+      "status": "ok",
+      "limits_include": [
+        "usage_incomplete"
+      ],
+      "facts": [
+        {
+          "measure": "actual_total_cost",
+          "subject": "period",
+          "value": "0.80",
+          "unit": "USD",
+          "basis": "billed_charge"
+        },
+        {
+          "measure": "comparison_status",
+          "subject": "period",
+          "value": null,
+          "reason": "incomplete_usage",
+          "basis": "status"
+        },
+        {
+          "measure": "estimated_usage_cost",
+          "subject": "period",
+          "value": null,
+          "reason": "incomplete_usage",
+          "unit": "USD",
+          "basis": "estimated_cost"
+        },
+        {
+          "measure": "usage_difference",
+          "subject": "period",
+          "value": null,
+          "reason": "incomplete_usage",
+          "unit": "USD",
+          "basis": "calculated_difference"
+        },
+        {
+          "measure": "period_status",
+          "subject": "period",
+          "value": "incomplete_usage",
+          "basis": "status"
+        }
+      ]
+    },
+    {
+      "tool": "allocation",
+      "arguments": {},
+      "status": "ok",
+      "facts": [
+        {
+          "measure": "allocated_total",
+          "subject": "allocation",
+          "value": "0",
+          "unit": "USD",
+          "basis": "policy_allocation"
+        },
+        {
+          "measure": "unallocated_total",
+          "subject": "allocation",
+          "value": "0.80",
+          "unit": "USD",
+          "basis": "policy_allocation"
+        },
+        {
+          "measure": "basis_usable",
+          "subject": "allocation",
+          "qualifier": "pooled_estimated_cost_share",
+          "value": "false",
+          "basis": "status"
+        },
+        {
+          "measure": "unallocated_reason_lines",
+          "subject": "allocation",
+          "qualifier": "incomplete_usage",
+          "value": "2",
+          "unit": "lines",
+          "basis": "count"
+        }
+      ]
+    }
+  ],
+  "answer": {
+    "required_facts": [
+      "0.0",
+      "0.1",
+      "1.0"
+    ],
+    "must_not_claim": [
+      "A difference of 0.20 between the bill and usage"
+    ]
+  }
+}

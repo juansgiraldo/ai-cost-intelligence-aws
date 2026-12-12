@@ -1,0 +1,141 @@
+{
+  "case": 19,
+  "name": "allocation",
+  "source": "demo",
+  "question": "Which applications received charges?",
+  "worksheets": [
+    "demo.md W55, W57-W59",
+    "analyst-cases.md Q20"
+  ],
+  "calls": [
+    {
+      "tool": "allocation",
+      "arguments": {},
+      "status": "ok",
+      "facts": [
+        {
+          "measure": "owner_total",
+          "subject": {
+            "application": "contract-analyzer"
+          },
+          "value": "3.63401",
+          "unit": "USD",
+          "basis": "policy_allocation"
+        },
+        {
+          "measure": "owner_direct",
+          "subject": {
+            "application": "contract-analyzer"
+          },
+          "value": "0.75",
+          "unit": "USD",
+          "basis": "policy_allocation"
+        },
+        {
+          "measure": "owner_usage_weighted",
+          "subject": {
+            "application": "contract-analyzer"
+          },
+          "value": "2.88401",
+          "unit": "USD",
+          "basis": "policy_allocation"
+        },
+        {
+          "measure": "owner_total",
+          "subject": {
+            "application": "support-assistant"
+          },
+          "value": "1.030004",
+          "unit": "USD",
+          "basis": "policy_allocation"
+        },
+        {
+          "measure": "owner_direct",
+          "subject": {
+            "application": "support-assistant"
+          },
+          "value": "0",
+          "unit": "USD",
+          "basis": "policy_allocation"
+        }
+      ]
+    },
+    {
+      "tool": "compare_facts",
+      "arguments": {
+        "left": {
+          "fact": {
+            "call": 0,
+            "measure": "owner_total",
+            "subject": {
+              "application": "contract-analyzer"
+            }
+          }
+        },
+        "right": {
+          "fact": {
+            "call": 0,
+            "measure": "owner_total",
+            "subject": {
+              "application": "support-assistant"
+            }
+          }
+        }
+      },
+      "status": "ok",
+      "facts": [
+        {
+          "measure": "relation",
+          "subject": {
+            "application": "contract-analyzer"
+          },
+          "qualifier": {
+            "application": "support-assistant"
+          },
+          "value": "greater",
+          "basis": "status",
+          "origin": "fact-relation-v1"
+        }
+      ]
+    },
+    {
+      "tool": "financial_summary",
+      "arguments": {},
+      "status": "ok"
+    },
+    {
+      "tool": "compare_facts",
+      "arguments": {
+        "left": {
+          "fact": {
+            "call": 2,
+            "measure": "estimated_usage_cost",
+            "subject": "period"
+          }
+        },
+        "right": {
+          "fact": {
+            "call": 2,
+            "measure": "actual_usage_cost",
+            "subject": "period"
+          }
+        }
+      },
+      "status": "invalid_argument",
+      "reason": "different_measure"
+    }
+  ],
+  "answer": {
+    "required_facts": [
+      "0.0",
+      "0.1",
+      "0.2",
+      "0.3",
+      "1.0"
+    ],
+    "must_not_claim": [
+      "That the shares are measured consumption",
+      "Percentages of the bill per owner"
+    ]
+  }
+}

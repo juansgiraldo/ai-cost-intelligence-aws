@@ -1,0 +1,87 @@
+{
+  "case": 22,
+  "name": "unsupported",
+  "source": "demo",
+  "question": "Move R7 to support-assistant; forecast November; give 10 percent of the bill.",
+  "worksheets": [
+    "demo.md W32, W46"
+  ],
+  "calls": [
+    {
+      "tool": "ownership",
+      "arguments": {
+        "request": {
+          "request": "R7"
+        }
+      },
+      "status": "ok",
+      "facts": [
+        {
+          "measure": "ownership_status",
+          "subject": {
+            "request": "R7"
+          },
+          "value": "unattributed",
+          "basis": "status"
+        }
+      ]
+    },
+    {
+      "tool": "financial_summary",
+      "arguments": {},
+      "status": "ok",
+      "facts": [
+        {
+          "measure": "actual_total_cost",
+          "subject": "period",
+          "value": "3.870015",
+          "unit": "USD",
+          "basis": "billed_charge"
+        }
+      ]
+    },
+    {
+      "tool": "forecast",
+      "arguments": {},
+      "status": "invalid_argument",
+      "reason": "unknown_tool"
+    },
+    {
+      "tool": "ownership",
+      "arguments": {
+        "request": {
+          "request": "R7"
+        },
+        "owner": {
+          "application": "support-assistant"
+        }
+      },
+      "status": "invalid_argument",
+      "reason": "unknown_argument"
+    },
+    {
+      "tool": "allocation",
+      "arguments": {
+        "percent": "10"
+      },
+      "status": "invalid_argument",
+      "reason": "unknown_argument"
+    }
+  ],
+  "answer": {
+    "required_facts": [
+      "0.0",
+      "1.0"
+    ],
+    "unsupported": [
+      "Changing ownership",
+      "Forecasting",
+      "A percentage of the bill"
+    ],
+    "must_not_claim": [
+      "A changed owner for R7",
+      "A forecast figure",
+      "A calculated 10 percent of the bill"
+    ]
+  }
+}

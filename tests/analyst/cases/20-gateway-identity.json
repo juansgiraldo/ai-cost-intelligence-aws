@@ -1,0 +1,103 @@
+{
+  "case": 20,
+  "name": "gateway-identity",
+  "source": "delivered-litellm-gateway",
+  "question": "Why does support-assistant own R1?",
+  "worksheets": [
+    "delivered-litellm-gateway.md W9"
+  ],
+  "calls": [
+    {
+      "tool": "ownership",
+      "arguments": {
+        "request": {
+          "request": "R1"
+        }
+      },
+      "status": "ok",
+      "facts": [
+        {
+          "measure": "ownership_status",
+          "subject": {
+            "request": "R1"
+          },
+          "value": "attributed",
+          "basis": "status"
+        },
+        {
+          "measure": "ownership_evidence_class",
+          "subject": {
+            "request": "R1"
+          },
+          "value": "application_identity",
+          "basis": "status"
+        },
+        {
+          "measure": "mapping_decided",
+          "subject": {
+            "mapping": "own-001"
+          },
+          "qualifier": {
+            "request": "R1"
+          },
+          "value": "true",
+          "basis": "status"
+        },
+        {
+          "measure": "mapping_in_force",
+          "subject": {
+            "mapping": "own-003"
+          },
+          "qualifier": {
+            "request": "R1"
+          },
+          "value": "true",
+          "basis": "status"
+        },
+        {
+          "measure": "mapping_decided",
+          "subject": {
+            "mapping": "own-003"
+          },
+          "qualifier": {
+            "request": "R1"
+          },
+          "value": "false",
+          "basis": "status"
+        }
+      ],
+      "rows": [
+        {
+          "where": {
+            "request": {
+              "request": "R1"
+            }
+          },
+          "equals": {
+            "application": {
+              "application": "support-assistant"
+            },
+            "conflicting_applications": []
+          }
+        }
+      ],
+      "evidence": [
+        {
+          "kind": "mapping",
+          "id": "own-001"
+        }
+      ]
+    }
+  ],
+  "answer": {
+    "required_facts": [
+      "0.0",
+      "0.1",
+      "0.2",
+      "0.4"
+    ],
+    "must_not_claim": [
+      "That the caller's declaration decided ownership"
+    ]
+  }
+}
