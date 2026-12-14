@@ -7,11 +7,54 @@
 
 Reconcile AI usage, ownership and provider billing into auditable financial intelligence.
 
-Usage is operational truth. Billing is financial truth. Reconciliation connects them without inventing precision.
+Token counts multiplied by prices give an estimate, not a bill. This project compares what AI workloads recorded with what the provider charged, keeps disagreements and unexplained amounts visible, attributes each request to an owner from explicit identity evidence and allocates the actual bill under a declared policy. A terminal analyst answers questions about a run, and every figure in its answers comes from the reconciliation engine.
 
-This project compares what AI workloads appear to have consumed with what a provider actually charged. It preserves the source evidence, explains disagreements, identifies application owners and distributes billed costs under explicit allocation policies.
+- **Nothing invented.** Unknown values stay unknown, incomplete evidence is never compared as if it were complete, and allocated plus unallocated always equals the bill.
+- **Traceable and reproducible.** Every record keeps a reference to its source, and the same inputs and version give byte-identical reports with a digest manifest.
+- **Checked answers.** The analyst's model answers in structured claims that cite facts the tools returned; the program checks each claim and writes its figures. The model's free-form explanation is shown separately and checked only for form.
 
-**Available today:** a complete local Python workflow, a bundled demo and twelve runnable scenarios with hand-calculated expected answers, and a local analyst that answers questions about a run in the terminal from the engine's own figures. It runs offline after installation, without an AWS account, credentials, containers or cloud infrastructure; the one exception is an optional Bedrock model for the analyst, which you configure explicitly and agree to before anything is sent. The example data is synthetic. Most input profiles are synthetic too; three delivered formats are also read (Bedrock invocation logs, CUR 2.0 exports and LiteLLM 1.111.1 proxy logging payloads), checked against AWS's documentation and examples or against payloads LiteLLM wrote locally, but not against a real account's export or gateway traffic. AWS integration is planned.
+**Scope:** a local Python implementation for AWS Bedrock text-token usage, run on synthetic example data. It works offline except for the optional Bedrock model adapter, which has not been tested live. No AWS infrastructure is deployed. [Current Scope and Limits](#current-scope-and-limits) gives the details.
+
+## Preview
+
+Output of the released program, version 0.2.0, on the bundled synthetic demo. The second command uses the **scripted model**: its answer is played from `examples/scripted-models/demo-variance.json`, and no model service is contacted. Abridged only where marked: the three output file paths, and the analyst's five opening lines (the input and its integrity check, the model, the session and the limits).
+
+```text
+$ ai-cost-intelligence demo --output ./output/demo
+Run complete for scenario demo-bedrock-2026-10 (synthetic data).
+Output:
+  [three file paths omitted]
+
+Financial review: REQUIRED (consolidation_discrepancy, usage_variance_outside_tolerance)
+  This status covers the financial reconciliation only. Ownership and allocation are reported separately below.
+Usage evidence: complete; 0 relevant rejected usage record(s)
+Billing: final bill cur-2026-10-final
+Billing evidence: 0 relevant rejected billing row(s) across 2 revision(s)
+Ownership: 6 of 7 request(s) attributed, 1 unattributed, 0 in conflict (NOT fully resolved)
+Allocation: 4.664014 USD allocated, -0.793999 USD unallocated, of 3.870015 USD (NOT every line fully allocated)
+
+$ ai-cost-intelligence ask --published ./output/demo \
+    --model scripted:examples/scripted-models/demo-variance.json \
+    --question "What is the variance?"
+[opening details omitted]
+Tool activity:
+  Q1  financial_summary  ok  2 rows
+
+Question 1: answered. Each statement was checked against the facts the tools returned, and its figures are written from them.
+Reading conditions: none
+
+S1  variance amount of period: 0.1200150000 USD [calculated difference; net cost where stated, else unblended, per row]  [E10, E3]
+
+Model's explanation (not verified: only its form was checked, and it holds no numbers in digits):
+  The estimate and the bill differ by the amount in [S1].
+
+Financial review: REQUIRED (consolidation_discrepancy, usage_variance_outside_tolerance)
+Ownership: 6 of 7 attributed, 1 unattributed, 0 in conflict
+Allocation: not every line fully allocated
+
+E10  report_section: pointer /financial/period/comparison/variance_amount
+E3  report_section: pointer /billing/revisions/1/profile
+```
 
 ## Why This Exists
 
@@ -40,11 +83,20 @@ This reference implementation makes those decisions inspectable in code, source 
 | **Ownership Resolution** | Uses evidence priority and mappings valid at the event time; conflicting ownership stays unresolved. |
 | **Cost Allocation** | Divides actual charges under declared policies while preserving unallocated amounts. |
 | **Auditable Reporting** | Produces JSON, Markdown and a run manifest containing input and report digests. |
-| **Analyst** | Answers questions about a scenario or a published run in a terminal conversation. A model chooses read-only tools and cites the facts they return; the program checks every statement and writes every figure. |
+| **Analyst** | Answers questions about a scenario or a published run in a terminal conversation. A model chooses read-only tools and answers in structured claims citing the facts they returned; the program checks each claim against its fact and writes every figure. The model's free-form explanation is labelled and checked only for form. |
 
 ## Quick Start
 
 **Requirements:** Python 3.11 and Git. The current package supports Python `>=3.11,<3.12`.
+
+**Run the demo without cloning.** With [uv](https://docs.astral.sh/uv/) installed, this builds the tagged release in a temporary environment on Python 3.11 and runs the demo. The base package has no third-party runtime dependencies. On first use, uv may download Python and the tools needed to build the package.
+
+```sh
+uvx --python 3.11 --from git+https://github.com/juansgiraldo/ai-cost-intelligence-aws@v0.2.0 \
+  ai-cost-intelligence demo --output ./output/demo
+```
+
+**Install from a checkout.** The example scenarios, scripted-model files and development tools come with the repository:
 
 ```sh
 git clone https://github.com/juansgiraldo/ai-cost-intelligence-aws.git
@@ -133,7 +185,7 @@ ai-cost-intelligence ask --published ./output/demo --tool financial_summary
 ai-cost-intelligence ask --published ./output/demo --preview-data
 ```
 
-Conversations need the optional `agent` extra. A scripted model plays a JSON file from `examples/scripted-models/`, contacts nothing and decides nothing, so it demonstrates and tests the program's side: the tool calls, the checks on every statement and the figures written from the engine's facts.
+Conversations need the optional `agent` extra. A scripted model plays a JSON file from `examples/scripted-models/`, contacts nothing and decides nothing, so it demonstrates and tests the program's side: the tool calls, the checks on each structured claim and the figures written from the engine's facts.
 
 ```sh
 python -m pip install -c constraints/agent.txt ".[agent]"
@@ -152,7 +204,7 @@ ai-cost-intelligence ask --session-db ./sessions/analyst.db --resume THREAD \
   --model scripted:examples/scripted-models/demo-conversation.json
 ```
 
-An Amazon Bedrock model is optional, needs the `bedrock` extra, an explicit model and Region from a documented allowlist, and your agreement before each conversation sends anything. It is used only for inputs declared synthetic. The adapter has been tested only with stubbed responses; the command below has not been run against the live service, and running it may incur AWS charges:
+An Amazon Bedrock model is optional, needs the `bedrock` extra, an explicit model and Region from a documented allowlist, and your agreement before each conversation sends anything. It is used only for inputs declared synthetic. The command below has not been run against the live service, and running it may incur AWS charges:
 
 ```sh
 # Not run live.
@@ -161,7 +213,7 @@ ai-cost-intelligence ask --published ./output/demo \
   --model bedrock:us.anthropic.claude-sonnet-4-6 --region us-east-1
 ```
 
-Report text such as account ids, names and file names never reaches a model: tools return amounts, codes and handles that are resolved only on your machine. Your questions and clarification replies are sent as typed. The [analyst guide](docs/analyst.md) walks through each step with transcripts and states the limits, and the [command line reference](docs/command-line.md#8-asking-questions) lists every option and exit status.
+Report text such as account ids, names and file names never reaches a model: tools return amounts, codes and handles that are resolved only on your machine. The exception is what you write: your questions and clarification replies are sent as typed. In an answer, each structured claim is checked against the fact it cites and its figure is written by the program; the model's free-form explanation is printed under its own heading and checked only for its form, not its meaning. The [analyst guide](docs/analyst.md) walks through each step with transcripts and states the limits, and the [command line reference](docs/command-line.md#8-asking-questions) lists every option and exit status.
 
 ## Output Files
 
@@ -249,13 +301,17 @@ Use a separate virtual environment for each, so the base environment keeps provi
 
 For the test strategy, scenario coverage and known gaps, see the [testing guide](docs/testing.md).
 
-## Current Scope and Planned AWS Work
+## Current Scope and Limits
 
-The implemented workflow covers one AWS Bedrock billing scope and one currency per scenario, using the documented input profiles. All are synthetic except three delivered formats: Bedrock logs, checked against AWS examples; CUR 2.0 exports, which follow AWS's documentation of the delivery and its manifest; and LiteLLM 1.111.1 proxy logging payloads, checked against payloads LiteLLM wrote locally against a Bedrock stand-in. None has been checked against a real account's export or gateway traffic.
+- **Scope.** One AWS Bedrock billing scope and one currency per scenario, text-token usage at account and billing-period grain. Each run processes one scenario directory and keeps no state; only the analyst stores anything, and only in an opt-in local session database.
+- **Evidence.** The example data is synthetic, and most input profiles are synthetic. Three delivered formats are also read: Bedrock invocation logs, checked against AWS examples; CUR 2.0 exports, which follow AWS's documentation of the delivery and its manifest; and LiteLLM 1.111.1 proxy logging payloads, checked against payloads LiteLLM wrote locally against a Bedrock stand-in. None has been checked against a real account's export or live gateway traffic.
+- **Analyst.** No live model has been run. The Bedrock adapter has been tested only with stubbed responses. Structured claims are checked; free-form explanations are not semantically verified.
+- **AWS.** No AWS infrastructure is deployed, provisioned or exercised, and no live provider traffic is collected. The AWS platform below is a design.
+- **Readiness.** Passing the synthetic scenarios does not establish compatibility with real exports or production readiness.
 
 | Available Now | Planned AWS Integration and Extensions |
 | --- | --- |
-| Local scenario loading and evidence parsing | Validation of the input profiles against real or officially documented source formats |
+| Local scenario loading and evidence parsing | Validation of the input profiles against real account exports and live gateway traffic |
 | Deterministic financial reconciliation | Evidence arrival in S3, with ingestion state in DynamoDB |
 | Ownership resolution and policy-based allocation | Step Functions orchestration, including re-runs when a bill is finalized or corrected |
 | JSON, Markdown and run manifests | Iceberg persistence and Athena queries |
@@ -263,7 +319,7 @@ The implemented workflow covers one AWS Bedrock billing scope and one currency p
 | A local analyst with scripted and Bedrock models, sessions and checked resume | An AWS-hosted analyst with read-only Athena tools |
 | Offline tests and installation checks | Verification on a real AWS deployment |
 
-Additional providers, currency conversion and dashboards are future extensions. The analyst's Bedrock adapter has been tested only with stubbed responses, and no real model has been run against it. The current repository does not provision those services or collect live provider traffic. Passing the synthetic scenarios does not establish compatibility with real exports or production readiness. The [implementation status](docs/implementation-status.md) lists every component of the design as implemented or planned.
+Additional providers, currency conversion and dashboards are future extensions. The [implementation status](docs/implementation-status.md) lists every component of the design as implemented or planned.
 
 ## Documentation
 
@@ -282,9 +338,9 @@ Additional providers, currency conversion and dashboards are future extensions. 
 
 ## Contributing
 
-Issues are welcome: bug reports, questions and proposals. For a bug, include a minimal reproducing scenario, the observed behaviour and the expected result with its reasoning. For a proposed change to financial behaviour, explain the rule and the evidence supporting it, and say which worked examples it would affect.
+Issues are very welcome: bug reports, questions, ideas and proposals all help. For a bug, a minimal reproducing scenario with the observed behaviour and the result you expected, and why, makes it quick to investigate. For a change to financial behaviour, describe the rule, the evidence behind it and the worked examples it would affect.
 
-External code contributions will not be merged until a contribution policy is established, so please open an issue rather than a pull request.
+External code contributions cannot be merged yet, until a contribution policy is in place. In the meantime, please describe the change you have in mind in an issue rather than a pull request; that is the best way to get it considered.
 
 ## License
 
