@@ -320,7 +320,7 @@ Additional providers, currency conversion and dashboards are future extensions. 
 
 Issues are very welcome: bug reports, questions, ideas and proposals all help. For a bug, a minimal reproducing scenario with the observed behaviour and the result you expected, and why, makes it quick to investigate. For a change to financial behaviour, describe the rule, the evidence behind it and the worked examples it would affect.
 
-External code contributions cannot be merged yet, until a contribution policy is in place. In the meantime, please describe the change you have in mind in an issue rather than a pull request; that is the best way to get it considered.
+External code contributions cannot be merged yet, until a contribution policy is in place. In the meantime, please describe the change you have in mind in an issue rather than a pull request; that is the best way to get it considered. [CONTRIBUTING.md](CONTRIBUTING.md) also describes how changes reach `main`.
 
 ## License
 
