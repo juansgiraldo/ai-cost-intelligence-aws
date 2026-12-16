@@ -58,7 +58,7 @@ E3  report_section: pointer /billing/revisions/1/profile
 
 ## Why This Exists
 
-Token counts multiplied by prices produce an estimate. A bill can also contain discounts, credits, fees, corrections and usage that the available logs do not explain.
+A bill can contain discounts, credits, fees, corrections and usage that the available logs do not explain.
 
 The useful questions go beyond "How much did we spend?"
 
@@ -74,7 +74,7 @@ This reference implementation makes those decisions inspectable in code, source 
 
 | Capability | Behaviour |
 | --- | --- |
-| **Evidence Parsing** | Reads the documented synthetic Bedrock, LiteLLM and CUR profiles, Bedrock invocation log files in the gzip-compressed form AWS delivers, CUR 2.0 export executions as delivered (gzip CSV chunks checked against their AWS manifest), and LiteLLM 1.111.1 proxy logging payloads as its reference callback writes them, into validated records. The delivered formats are checked against AWS's examples and documentation or against payloads LiteLLM wrote locally, not against a real account's export or gateway traffic. |
+| **Evidence Parsing** | Reads the documented synthetic Bedrock, LiteLLM and CUR profiles, Bedrock invocation log files in the gzip-compressed form AWS delivers, CUR 2.0 export executions as delivered (gzip CSV chunks checked against their AWS manifest), and LiteLLM 1.111.1 proxy logging payloads as its reference callback writes them, into validated records. |
 | **Deduplication** | Counts equivalent replays once and preserves conflicting copies as unresolved evidence. |
 | **Source Consolidation** | Connects gateway and provider observations without counting them as separate requests. |
 | **Usage Pricing** | Applies dated rates and exposes missing or ambiguous pricing. |
@@ -83,7 +83,7 @@ This reference implementation makes those decisions inspectable in code, source 
 | **Ownership Resolution** | Uses evidence priority and mappings valid at the event time; conflicting ownership stays unresolved. |
 | **Cost Allocation** | Divides actual charges under declared policies while preserving unallocated amounts. |
 | **Auditable Reporting** | Produces JSON, Markdown and a run manifest containing input and report digests. |
-| **Analyst** | Answers questions about a scenario or a published run in a terminal conversation. A model chooses read-only tools and answers in structured claims citing the facts they returned; the program checks each claim against its fact and writes every figure. The model's free-form explanation is labelled and checked only for form. |
+| **Analyst** | Answers questions about a scenario or a published run in a terminal conversation. A model chooses read-only tools and answers in structured claims; the program checks each claim and writes every figure. |
 
 ## Quick Start
 
@@ -185,7 +185,7 @@ ai-cost-intelligence ask --published ./output/demo --tool financial_summary
 ai-cost-intelligence ask --published ./output/demo --preview-data
 ```
 
-Conversations need the optional `agent` extra. A scripted model plays a JSON file from `examples/scripted-models/`, contacts nothing and decides nothing, so it demonstrates and tests the program's side: the tool calls, the checks on each structured claim and the figures written from the engine's facts.
+Conversations need the optional `agent` extra. A scripted model plays a JSON file from `examples/scripted-models/`, contacts nothing and decides nothing, so it demonstrates and tests the program's side: the tool calls, the claim checks and the figures.
 
 ```sh
 python -m pip install -c constraints/agent.txt ".[agent]"
@@ -213,7 +213,7 @@ ai-cost-intelligence ask --published ./output/demo \
   --model bedrock:us.anthropic.claude-sonnet-4-6 --region us-east-1
 ```
 
-Report text such as account ids, names and file names never reaches a model: tools return amounts, codes and handles that are resolved only on your machine. The exception is what you write: your questions and clarification replies are sent as typed. In an answer, each structured claim is checked against the fact it cites and its figure is written by the program; the model's free-form explanation is printed under its own heading and checked only for its form, not its meaning. The [analyst guide](docs/analyst.md) walks through each step with transcripts and states the limits, and the [command line reference](docs/command-line.md#8-asking-questions) lists every option and exit status.
+Report text such as account ids, names and file names never reaches a model: tools return amounts, codes and handles that are resolved only on your machine. The exception is what you write: your questions and clarification replies are sent as typed. The [analyst guide](docs/analyst.md) walks through each step with transcripts and states the limits, and the [command line reference](docs/command-line.md#8-asking-questions) lists every option and exit status.
 
 ## Output Files
 
