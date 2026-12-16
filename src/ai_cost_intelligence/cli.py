@@ -41,6 +41,13 @@ conversation or a stored session, and the Bedrock adapter only for a Bedrock mod
 `--tool` and `--preview-data` need no optional package. Every option combination, and a
 Bedrock model's configuration, is checked before any input is read or package imported,
 and no model or Region is ever chosen for the user.
+
+Styled output. With the optional `ui` extra installed, `demo` and `run` lay out their
+summary, and `ask` its header, activity and answers, with Rich on a stream that is an
+interactive terminal. `--plain`, `TERM=dumb`, a pipe or a file get the plain text byte for
+byte. Rich is imported only once a stream qualifies, so importing this module, a piped
+command and the base installation never load it, and the styled view reads the same
+document, statuses and escaped texts as the plain one. Published files never depend on it.
 """
 
 import argparse
@@ -143,6 +150,11 @@ output:
   output directory. Without --force the directory must be new or empty. With
   --force, only those three files are replaced and other files are kept.
 
+terminal:
+  With the optional ui extra installed, the summary is laid out with Rich when
+  standard output is a terminal. --plain, or output to a pipe or a file, always
+  prints plain text. The ui extra does not change what is published.
+
 exit status:
   0  output published; the run may still require financial review
   1  the scenario is missing, unreadable or invalid; nothing was written
@@ -185,6 +197,15 @@ models:
   version as this command ({version}). In the checkout's top directory, run:
     python -m pip install -c constraints/agent.txt ".[agent]"
     python -m pip install -c constraints/bedrock.txt ".[bedrock]"
+
+terminal:
+  With the optional ui extra installed, a conversation's header, tool activity
+  and answers are laid out with Rich on standard output or standard error where
+  that stream is a terminal. The hosted-model disclosure and agreement, the
+  commands, --tool, --preview-data and the session listing stay plain text, as
+  does everything with --plain or sent to a pipe or a file. Below 80 columns the
+  styled header keeps only the input, the model, the session and what the
+  integrity check shows; --plain prints the header in full, limits included.
 
 exit status:
   0  answered; or the conversation ended with :quit or end of input; or you
@@ -327,6 +348,10 @@ def _parser() -> argparse.ArgumentParser:
         "allow a non-empty output directory: replace report.json, report.md and "
         "run-manifest.json there and keep every other file"
     )
+    plain_help = (
+        "print plain text even when standard output is a terminal; output to a pipe or a "
+        "file is always plain"
+    )
 
     demo = commands.add_parser(
         "demo",
@@ -341,6 +366,7 @@ def _parser() -> argparse.ArgumentParser:
     )
     demo.add_argument("--output", required=True, metavar="DIR", help=output_help)
     demo.add_argument("--force", action="store_true", help=force_help)
+    demo.add_argument("--plain", action="store_true", help=plain_help)
 
     run = commands.add_parser(
         "run",
@@ -355,6 +381,7 @@ def _parser() -> argparse.ArgumentParser:
     run.add_argument("--input", required=True, metavar="DIR", help="the scenario directory to run")
     run.add_argument("--output", required=True, metavar="DIR", help=output_help)
     run.add_argument("--force", action="store_true", help=force_help)
+    run.add_argument("--plain", action="store_true", help=plain_help)
 
     ask = commands.add_parser(
         "ask",
@@ -438,6 +465,12 @@ def _parser() -> argparse.ArgumentParser:
         action="append",
         default=[],
         help="an argument for --tool, such as request=R3 or after=rows:50; may be repeated",
+    )
+    ask.add_argument(
+        "--plain",
+        action="store_true",
+        help="print plain text even when standard output or standard error is a terminal; "
+        "output to a pipe or a file is always plain",
     )
     parser.set_defaults(ask_parser=ask)
 
@@ -549,7 +582,7 @@ def _execute(args: argparse.Namespace, *, stdout: TextIO, stderr: TextIO) -> int
         return fail(EXIT_OUTPUT_ERROR, str(error))
 
     try:
-        print(_summary(document, published), file=stdout)
+        _print_summary(document, published, stdout, plain=args.plain)
     finally:
         # Notes about leftovers are given even when standard output has been closed.
         for note in notes:
@@ -859,6 +892,22 @@ def _discard(private: Path, names: Sequence[str]) -> bool:
 
 
 # --- Summary -----------------------------------------------------------------------------
+
+
+def _print_summary(
+    document: dict[str, Any], published: Sequence[Path], stdout: TextIO, *, plain: bool
+) -> None:
+    """The summary, laid out with Rich on a terminal when the ui extra is installed, and
+    otherwise the plain text below."""
+    from ai_cost_intelligence.ui import terminal_console
+
+    console = terminal_console(stdout, plain=plain)
+    if console is None:
+        print(_summary(document, published), file=stdout)
+        return
+    from ai_cost_intelligence.ui.summary import print_summary
+
+    print_summary(console, document, published, _billing_summary(document["billing"]))
 
 
 def _summary(document: dict[str, Any], published: Sequence[Path]) -> str:
@@ -1195,6 +1244,7 @@ def _ask(args: argparse.Namespace, *, stdin: TextIO, stdout: TextIO, stderr: Tex
             stdout=stdout,
             stderr=stderr,
             continue_with=lambda thread: _continue_command(database, thread, args),
+            styled=not args.plain,
         )
     except terminal.SessionError as error:
         return fail(EXIT_SESSION_ERROR, f"session database {database}: {error}")

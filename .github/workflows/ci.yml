@@ -26,13 +26,13 @@ jobs:
                 python -m pip install -c constraints/dev.txt -e ".[dev]"
                 python -m pip check
 
-            - name: Check that no agent or Bedrock dependency is installed
+            - name: Check that no agent, Bedrock or ui dependency is installed
               run: |
                 python - <<'PY'
                 import importlib.util, sys
                 found = [m for m in ("langgraph", "langchain_core", "langsmith",
                                      "ormsgpack", "pydantic", "aiosqlite", "sqlite_vec",
-                                     "langchain_aws", "boto3", "botocore")
+                                     "langchain_aws", "boto3", "botocore", "rich")
                          if importlib.util.find_spec(m)]
                 sys.exit(f"optional dependencies are installed: {found}" if found else 0)
                 PY
@@ -42,6 +42,15 @@ jobs:
 
             - name: Run tests
               run: make test
+
+            - name: Check that the ui tests fail, not skip, when Rich is required but missing
+              run: |
+                status=0
+                REQUIRE_UI_TESTS=1 python -m pytest -p no:cacheprovider tests/unit/test_terminal_console.py \
+                  -k styled > ui-required.txt 2>&1 || status=$?
+                cat ui-required.txt
+                test "$status" -eq 1
+                grep -q "No module named 'rich'" ui-required.txt
 
             - name: Check that repeated demo runs publish identical output
               run: |
@@ -98,6 +107,38 @@ jobs:
                 python -m pip install -c constraints/agent.txt -e ".[dev,agent]"
                 python -m pip check
 
+            - name: Check that no Bedrock or ui dependency is installed
+              run: |
+                python - <<'PY'
+                import importlib.util, sys
+                found = [m for m in ("langchain_aws", "boto3", "botocore", "rich")
+                         if importlib.util.find_spec(m)]
+                sys.exit(f"Bedrock or ui dependencies are installed: {found}" if found else 0)
+                PY
+
+            - name: Run every test, with the agent tests required
+              env:
+                REQUIRE_AGENT_TESTS: "1"
+              run: python -m pytest -rs
+
+    ui:
+        name: Styled terminal output with Rich and a scripted model, offline
+        runs-on: ubuntu-latest
+
+        steps:
+            - name: Check out repository
+              uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+            - name: Set up Python
+              uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+              with:
+                python-version: "3.11"
+
+            - name: Install the agent and ui dependencies at their tested versions
+              run: |
+                python -m pip install -c constraints/ui.txt -e ".[dev,agent,ui]"
+                python -m pip check
+
             - name: Check that no Bedrock dependency is installed
               run: |
                 python - <<'PY'
@@ -107,10 +148,23 @@ jobs:
                 sys.exit(f"Bedrock dependencies are installed: {found}" if found else 0)
                 PY
 
-            - name: Run every test, with the agent tests required
+            # With both set, a missing Rich or agent package fails these tests instead of
+            # skipping them. The styled tests also run the installed command under a
+            # pseudo-terminal, at a normal and a narrow width.
+            - name: Run every test, with the agent and ui tests required
               env:
                 REQUIRE_AGENT_TESTS: "1"
+                REQUIRE_UI_TESTS: "1"
               run: python -m pytest -rs
+
+            - name: Check that no styled-output test was skipped
+              env:
+                REQUIRE_AGENT_TESTS: "1"
+                REQUIRE_UI_TESTS: "1"
+              run: |
+                python -m pytest -p no:cacheprovider -q -rs tests/ui tests/unit/test_terminal_console.py \
+                  | tee ui-tests.txt
+                if grep -Eq "[0-9]+ skipped" ui-tests.txt; then exit 1; fi
 
     bedrock:
         name: Bedrock adapter, stubbed, offline

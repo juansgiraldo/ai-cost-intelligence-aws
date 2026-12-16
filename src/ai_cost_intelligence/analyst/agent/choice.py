@@ -60,6 +60,7 @@ class ScriptedChoice(ModelChoice):
     def __init__(self, model: ScriptFileModel, source: str) -> None:
         self.model = model
         self.chat = model
+        self.source = source
         self.label = (
             f"scripted, from {escape(source)}. It plays a fixed script and contacts no model "
             "service; its answers are checked like any model's."

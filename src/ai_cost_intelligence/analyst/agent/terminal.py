@@ -29,6 +29,11 @@ user has agreed: by typing yes, or with `--yes`, which a one-shot question requi
 then is the model's client created, which is when credentials are first looked up. A new
 conversation is opened after that, so nothing is stored when the user declines; a stored
 one is opened first, to read the input it is bound to, and then checked the same way.
+
+With `styled`, the header, the tool activity and each question's outcome are laid out
+with Rich on a stream that is an interactive terminal, when the `ui` extra is installed
+(see `ai_cost_intelligence.ui`). The disclosure and consent above, the commands and every
+other message keep their plain text, and a stream that is not a terminal is never styled.
 """
 
 import json
@@ -142,6 +147,7 @@ def converse(
     stdout: TextIO,
     stderr: TextIO,
     continue_with: Callable[[str], str],
+    styled: bool = False,
 ) -> str:
     """Run a conversation, or one question, and say how it ended.
 
@@ -151,7 +157,8 @@ def converse(
     `confirmed` is the user's agreement, given with --yes, to send requests to a hosted
     model. Raises SessionError when a stored conversation cannot be opened,
     HostedInputRefused when a hosted model is chosen for an input not declared synthetic,
-    and ProviderUnavailable when a hosted model's client cannot be created.
+    and ProviderUnavailable when a hosted model's client cannot be created. `styled`
+    allows Rich output on standard output and standard error where each is a terminal.
     """
     gate = _Gate(choice, confirmed, question is not None, stdin, stderr if question else stdout)
     if thread is None:
@@ -180,6 +187,7 @@ def converse(
             stdout=stdout,
             stderr=stderr,
             continue_with=continue_with,
+            styled=styled,
         )
         return terminal.run(question, stdin)
     finally:
@@ -300,6 +308,7 @@ class _Terminal:
         stdout: TextIO,
         stderr: TextIO,
         continue_with: Callable[[str], str],
+        styled: bool = False,
     ) -> None:
         self.agent = agent
         self.choice = choice
@@ -311,6 +320,27 @@ class _Terminal:
         self.info = stderr if one_shot else stdout
         self.continue_with = continue_with
         self.shown = len(self._activity())
+        self.styled_out: Any = None
+        self.styled_info: Any = None
+        if styled:
+            self._style(stdout, stderr)
+
+    def _style(self, stdout: TextIO, stderr: TextIO) -> None:
+        """Lay out what goes to a terminal with Rich, when the `ui` extra is installed."""
+        from ai_cost_intelligence.ui import terminal_console
+
+        out = terminal_console(stdout)
+        info = terminal_console(stderr) if self.one_shot else out
+        if out is None and info is None:
+            return
+        from ai_cost_intelligence.ui.conversation import StyledConversation
+
+        analyst = self.agent.analyst
+        self.styled_out = None if out is None else StyledConversation(out, analyst)
+        if info is out:
+            self.styled_info = self.styled_out
+        else:
+            self.styled_info = None if info is None else StyledConversation(info, analyst)
 
     # -- Output ---------------------------------------------------------------------------
 
@@ -333,52 +363,84 @@ class _Terminal:
     def banner(self) -> None:
         report, conversation = self.agent.report, self.agent.conversation
         kind = "scenario" if report.kind == InputKind.SCENARIO else "published run"
-        synthetic = " (declared synthetic)" if report.document["scenario"]["synthetic"] else ""
-        lines = [f"Conversation about the {kind} {escape(report.location)}{synthetic}"]
-        lines.append(f"  {escape(report.note)}")
+        is_synthetic = bool(report.document["scenario"]["synthetic"])
+        synthetic = " (declared synthetic)" if is_synthetic else ""
         published = report.implementation_version
+        version_line = None
         if published is not None and published != reader_version():
-            lines.append(
-                f"  It was published by version {escape(published)}; this is "
+            version_line = (
+                f"It was published by version {escape(published)}; this is "
                 f"{escape(reader_version())}."
             )
-        lines.append(f"Model: {self.choice.label}")
         if self.database is None:
-            lines.append("Session: not stored. Nothing is written; the conversation ends here.")
+            session_line = "not stored. Nothing is written; the conversation ends here."
         else:
-            lines.append(
-                f"Session: kept as {self.agent.thread} in {escape(self.database)} from the "
+            session_line = (
+                f"kept as {self.agent.thread} in {escape(self.database)} from the "
                 "first question on. It holds your questions as typed and the amounts, counts, "
                 "codes and handles the tools returned, so treat it as private."
             )
         limits = self.agent.limits
+        resumed_line = None
+        if self.resumed:
+            budget = conversation.budget
+            resumed_line = (
+                f"{len(conversation.questions)} question(s) asked and "
+                f"{budget.requests} model request(s) made so far, "
+                f"{budget.unknown_requests} with an unknown outcome."
+            )
+        commands_line = None if self.one_shot else f"Type a question. Commands: {COMMANDS}."
+        if self.styled_info is not None:
+            self.styled_info.banner(
+                kind=kind,
+                location=escape(report.location),
+                synthetic=is_synthetic,
+                note=report.note,
+                version_line=version_line,
+                choice=self.choice,
+                session_line=session_line,
+                stored=self.database is not None,
+                thread=self.agent.thread,
+                database=None if self.database is None else escape(self.database),
+                limits=limits,
+                resumed_line=resumed_line,
+                commands_line=commands_line,
+            )
+            return
+        lines = [f"Conversation about the {kind} {escape(report.location)}{synthetic}"]
+        lines.append(f"  {escape(report.note)}")
+        if version_line is not None:
+            lines.append(f"  {version_line}")
+        lines.append(f"Model: {self.choice.label}")
+        lines.append(f"Session: {session_line}")
         lines.append(
             f"Limits: {limits.question_requests} model requests and "
             f"{limits.question_tool_calls} tool calls per question; "
             f"{limits.conversation_requests} requests and {limits.conversation_questions} "
             "questions per conversation."
         )
-        if self.resumed:
-            budget = conversation.budget
-            lines.append(
-                f"Resumed: {len(conversation.questions)} question(s) asked and "
-                f"{budget.requests} model request(s) made so far, "
-                f"{budget.unknown_requests} with an unknown outcome."
-            )
-        if not self.one_shot:
-            lines.append(f"Type a question. Commands: {COMMANDS}.")
+        if resumed_line is not None:
+            lines.append(f"Resumed: {resumed_line}")
+        if commands_line is not None:
+            lines.append(commands_line)
         self._note("\n".join(lines))
 
     def show(self, turn: Turn) -> None:
         entries = self._activity()
         if len(entries) > self.shown:
-            shown = render_activity(self.agent.analyst, entries[self.shown :])
-            self._note("Tool activity:\n" + _indent(shown))
+            if self.styled_info is not None:
+                self.styled_info.activity(entries[self.shown :])
+            else:
+                shown = render_activity(self.agent.analyst, entries[self.shown :])
+                self._note("Tool activity:\n" + _indent(shown))
             self.shown = len(entries)
         problem = self.choice.take_problem()
         if problem is not None:
             self._note(problem)
-        self._say(f"\n{_heading(turn)}\n{turn.text}\n")
+        if self.styled_out is not None:
+            self.styled_out.turn(turn, _heading(turn))
+        else:
+            self._say(f"\n{_heading(turn)}\n{turn.text}\n")
 
     # -- Running --------------------------------------------------------------------------
 

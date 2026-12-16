@@ -13,6 +13,12 @@ are its only network libraries. Only the command line and the adapter import the
 the command line imports a provider, inside the command that needs it, and importing
 everything else loads none of the optional packages. The Bedrock configuration is checked
 with the standard library alone, so a bad configuration is refused without them.
+
+The terminal presentation in `ui` sits beside the command line. It alone may import Rich,
+the optional `ui` dependency, and only its layout modules do so at import time: the package
+itself and its labels import Rich only inside the function that decides to use it, so
+importing the command line or `ui` loads no Rich. It may read the analyst's plain modules,
+its rendering views among them, but never the agent or a provider.
 """
 
 import ast
@@ -57,6 +63,10 @@ PROVIDERS = "analyst/providers"
 BEDROCK_ADAPTER = "analyst/providers/bedrock.py"
 BEDROCK_LIBRARIES = frozenset(["langchain_aws", "boto3", "botocore"])
 BEDROCK_NETWORK = frozenset(["boto3", "botocore"])
+UI = "ui"
+UI_LIBRARIES = frozenset(["rich"])
+UI_LAYOUT = ("ui/_layout.py", "ui/summary.py", "ui/conversation.py")
+"""The ui modules that import Rich when they are imported."""
 
 
 def _third_party(path: Path) -> list[str]:
@@ -78,12 +88,22 @@ def _is_adapter(path: Path) -> bool:
     return path.relative_to(SOURCE).as_posix() == BEDROCK_ADAPTER
 
 
+def _in_ui(path: Path) -> bool:
+    return path.relative_to(SOURCE).as_posix().startswith(UI + "/")
+
+
+def _is_layout(path: Path) -> bool:
+    return path.relative_to(SOURCE).as_posix() in UI_LAYOUT
+
+
 def _allowed(path: Path) -> frozenset[str]:
     """The optional packages a module may import."""
     if _in_agent(path):
         return AGENT_LIBRARIES
     if _is_adapter(path):
         return AGENT_LIBRARIES | BEDROCK_LIBRARIES
+    if _in_ui(path):
+        return UI_LIBRARIES
     return frozenset()
 
 
@@ -182,15 +202,46 @@ def test_importing_the_lower_layers_loads_no_application_module() -> None:
     assert result.stdout.strip() == ""
 
 
-def test_only_the_command_line_may_import_the_analyst() -> None:
+def test_only_the_command_line_and_the_terminal_presentation_may_import_the_analyst() -> None:
     importers = sorted(
         f"{module} imports {imported}"
         for path in SOURCE.rglob("*.py")
-        if (module := _module_name(path)).split(".")[1:2] not in (["analyst"], ["cli"])
+        if (module := _module_name(path)).split(".")[1:2] not in (["analyst"], ["cli"], [UI])
         for imported in _imports(module, path)
         if imported.split(".")[1:2] == ["analyst"]
     )
     assert not importers, "\n".join(importers)
+
+
+def test_the_terminal_presentation_reads_no_agent_or_provider() -> None:
+    """`ui` lays out what the analyst's plain modules give it; it never drives a model."""
+    found = sorted(
+        f"{_module_name(path)} imports {imported}"
+        for path in (SOURCE / UI).rglob("*.py")
+        for imported in _imports(_module_name(path), path)
+        if imported.startswith((f"{PACKAGE}.analyst.agent", f"{PACKAGE}.analyst.providers"))
+    )
+    assert not found, "\n".join(found)
+
+
+def test_only_the_ui_layout_modules_import_rich_when_imported() -> None:
+    """The package and its labels import Rich only inside functions, so deciding whether to
+    use it, and importing the command line, never loads it."""
+    found = []
+    for path in sorted((SOURCE / UI).rglob("*.py")):
+        if _is_layout(path):
+            continue
+        tree = ast.parse(path.read_text("utf-8"), filename=str(path))
+        for node in tree.body:
+            if isinstance(node, ast.Import):
+                names = [alias.name for alias in node.names]
+            elif isinstance(node, ast.ImportFrom) and not node.level and node.module:
+                names = [node.module]
+            else:
+                continue
+            found += [f"{path.name}: {n}" for n in names if n.split(".")[0] in UI_LIBRARIES]
+    assert not found, "\n".join(found)
+    assert set(_third_party(SOURCE / "ui" / "summary.py")) == UI_LIBRARIES
 
 
 def test_the_analyst_imports_no_network_library() -> None:
@@ -262,6 +313,8 @@ def test_only_the_agent_and_the_adapter_import_an_optional_package() -> None:
         if name not in _allowed(path)
     ]
     assert not found, "\n".join(found)
+    ui = {n for path in (SOURCE / UI).rglob("*.py") for n in _third_party(path)}
+    assert ui == UI_LIBRARIES
     agent = {n for path in (SOURCE / AGENT).rglob("*.py") for n in _third_party(path)}
     assert agent == AGENT_LIBRARIES
     assert BEDROCK_LIBRARIES <= set(_third_party(SOURCE / BEDROCK_ADAPTER))
@@ -303,19 +356,22 @@ def test_the_command_line_imports_the_analyst_only_inside_functions() -> None:
     assert not [name for name in top if name and name.startswith(f"{PACKAGE}.analyst")]
 
 
-def test_importing_everything_but_the_agent_and_adapter_loads_no_optional_package() -> None:
+def test_importing_everything_but_the_agent_adapter_and_ui_layout_loads_no_optional_package() -> (
+    None
+):
     modules = sorted(
         _module_name(path)
         for path in SOURCE.rglob("*.py")
-        if not _in_agent(path) and not _is_adapter(path)
+        if not _in_agent(path) and not _is_adapter(path) and not _is_layout(path)
     )
     assert f"{PACKAGE}.analyst.render" in modules and f"{PACKAGE}.cli" in modules
     assert f"{PACKAGE}.analyst.providers.bedrock_config" in modules
+    assert f"{PACKAGE}.ui" in modules and f"{PACKAGE}.ui.labels" in modules
     script = "\n".join(
         [
             "import importlib, sys",
             *(f"importlib.import_module({name!r})" for name in modules),
-            f"optional = {sorted(AGENT_LIBRARIES | BEDROCK_LIBRARIES)!r}",
+            f"optional = {sorted(AGENT_LIBRARIES | BEDROCK_LIBRARIES | UI_LIBRARIES)!r}",
             "print('\\n'.join(sorted(m for m in sys.modules if m.split('.')[0] in optional)))",
         ]
     )

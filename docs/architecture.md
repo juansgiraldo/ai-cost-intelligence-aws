@@ -78,11 +78,12 @@ The package is divided by responsibility, and dependencies point in one directio
 | `analyst/` | The analyst's plain-Python core: the read-only tools over one report document, facts, handles and evidence, typed answers and their checks, limits and local rendering. It needs no third-party package. |
 | `analyst/agent/` | The LangGraph conversation, the scripted model, the terminal and the SQLite session store. It needs the `agent` extra. |
 | `analyst/providers/` | The Bedrock configuration, checked offline without any package, and the Bedrock adapter, which needs the `bedrock` extra. |
+| `ui/` | Optional styled terminal output for the summary and the analyst's answers. It needs the `ui` extra, and only on a terminal. |
 | `cli.py` | The command line, publication of the output files and the exit statuses. |
 
 `contracts/`, the identity and deduplication modules and `reconciliation/` form the financial core. Everything else is built around it and adds no financial arithmetic of its own: the runner selects, looks up and labels, and the reports present exactly what the result holds. The runner reads bytes and performs no other I/O, which is what lets the same logic run later on bytes read from S3 instead of local files.
 
-The analyst sits above `application/` and `reporting/` and changes neither; only `cli.py` imports it. Only `cli.py` and the Bedrock adapter import `analyst/agent/`, and `cli.py` does so only inside the command that needs it, so every other command, `--tool` and `--preview-data` included, runs without the optional packages. Only the Bedrock adapter imports the AWS libraries.
+The analyst sits above `application/` and `reporting/` and changes neither; only `cli.py` and `ui/` import it, and `ui/` reads only its rendering and its read-only tools, never the agent or a provider. Only `ui/`'s layout modules import Rich; they are imported, by `cli.py` and the analyst's terminal, only once a stream is a terminal. Only `cli.py` and the Bedrock adapter import `analyst/agent/`, and `cli.py` does so only inside the command that needs it, so every other command, `--tool` and `--preview-data` included, runs without the optional packages. Only the Bedrock adapter imports the AWS libraries.
 
 **Files and code:** `src/ai_cost_intelligence/`; `tests/unit/test_layering.py`, which fails if `normalization/` or `scenario/` ever depends on `application/`, `reporting/` or `cli.py`, or if the analyst's packages are imported where they do not belong.
 

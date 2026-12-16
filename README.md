@@ -125,6 +125,14 @@ The module entry point accepts the same arguments:
 python -m ai_cost_intelligence demo --output ./output/another-demo
 ```
 
+**Styled terminal output (optional).** The `ui` extra lays out the summary and the analyst's answers with [Rich](https://github.com/Textualize/rich) when the output is an interactive terminal:
+
+```sh
+python -m pip install -c constraints/ui.txt ".[ui]"
+```
+
+Styled summaries also show the report's period figures. Analyst answers preserve the same facts, values, statuses and evidence references as plain output. `--plain`, `TERM=dumb`, a pipe or a file always print the plain text, byte for byte, and the published reports never change.
+
 ## Understanding the Demo
 
 The synthetic demo combines provider logs, gateway observations and two billing revisions for one account and billing period. It deliberately includes a replay, a token disagreement, a price change, a fee, a credit and an unattributed request.
@@ -298,6 +306,13 @@ make install-bedrock && make test-bedrock    # the bedrock extra, with stubbed B
 ```
 
 Use a separate virtual environment for each, so the base environment keeps proving that the package works without the extras.
+
+The styled-output tests run with the `ui` extra and, for the analyst's answers, the `agent` extra:
+
+```sh
+python -m pip install -c constraints/ui.txt -e ".[dev,agent,ui]"
+REQUIRE_UI_TESTS=1 REQUIRE_AGENT_TESTS=1 python -m pytest tests/ui
+```
 
 For the test strategy, scenario coverage and known gaps, see the [testing guide](docs/testing.md).
 

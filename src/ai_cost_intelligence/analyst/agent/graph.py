@@ -53,6 +53,7 @@ from ai_cost_intelligence.analyst.conversation import (
     QuestionStatus,
     Rejection,
 )
+from ai_cost_intelligence.analyst.facts import FactId
 from ai_cost_intelligence.analyst.limits import (
     LIMITS,
     REQUEST_OUTCOME_UNKNOWN,
@@ -180,6 +181,8 @@ class Turn:
     `status` is answered, unverified, refused, model_error, not_started or
     awaiting_clarification, `reason` is the code behind it, and `error` says more about a
     failed request: `response_unusable`, or the kind of failure that left it unknown.
+    `delivered` lists, for a question that ended without an answer, the facts its tools
+    delivered, which `text` lists too.
     """
 
     status: str
@@ -189,6 +192,7 @@ class Turn:
     answer: Answer | None = None
     clarification: Clarification | None = None
     error: str | None = None
+    delivered: tuple[FactId, ...] = ()
 
 
 def _check_text(text: str, what: str) -> None:
@@ -358,7 +362,14 @@ class Agent:
             )
         delivered = [fact for fact, asked in conversation.delivered.items() if asked == number]
         text = render_unverified(self.analyst, delivered, reason)
-        return Turn(outcome["status"], reason, number, text, error=outcome.get("error"))
+        return Turn(
+            outcome["status"],
+            reason,
+            number,
+            text,
+            error=outcome.get("error"),
+            delivered=tuple(delivered),
+        )
 
     # -- State ----------------------------------------------------------------------------
 

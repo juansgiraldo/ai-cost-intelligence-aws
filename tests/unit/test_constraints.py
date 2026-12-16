@@ -1,7 +1,7 @@
 """The development tools are pinned once, and every CI job installs the same versions of them.
 
-`constraints/dev.txt` pins the tools of the `dev` extra and everything they need. The agent
-and Bedrock constraints are generated from environments installed with it, so each package
+`constraints/dev.txt` pins the tools of the `dev` extra and everything they need. The agent,
+ui and Bedrock constraints are generated from environments installed with it, so each package
 it lists must appear there at the same version: otherwise a job could lint, type-check or
 test with a different tool from the main job.
 """
@@ -42,9 +42,9 @@ def test_every_dev_tool_is_pinned():
     assert tools <= _pins("dev.txt").keys()
 
 
-def test_agent_and_bedrock_constraints_pin_the_same_dev_tools():
+def test_agent_ui_and_bedrock_constraints_pin_the_same_dev_tools():
     dev = _pins("dev.txt")
-    for name in ("agent.txt", "bedrock.txt"):
+    for name in ("agent.txt", "ui.txt", "bedrock.txt"):
         other = _pins(name)
         missing = sorted(dev.keys() - other.keys())
         differing = {p: (v, other[p]) for p, v in dev.items() if p in other and other[p] != v}
@@ -56,3 +56,10 @@ def test_shared_packages_agree_between_agent_and_bedrock_constraints():
     agent, bedrock = _pins("agent.txt"), _pins("bedrock.txt")
     assert agent.keys() <= bedrock.keys()
     assert {p: v for p, v in agent.items() if bedrock[p] != v} == {}
+
+
+def test_the_ui_constraints_pin_the_agent_packages_at_the_same_versions():
+    agent, ui = _pins("agent.txt"), _pins("ui.txt")
+    assert agent.keys() <= ui.keys()
+    assert {p: v for p, v in agent.items() if ui[p] != v} == {}
+    assert {"rich", "markdown-it-py", "mdurl"} <= ui.keys()
