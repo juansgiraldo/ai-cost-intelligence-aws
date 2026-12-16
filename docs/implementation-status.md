@@ -42,7 +42,7 @@ Nothing in this repository has been deployed to AWS or run against a real AWS ac
 | Command line and output publication | Implemented and tested | `cli.py`, `__main__.py` | `tests/integration/test_cli.py`, `test_closed_output.py` |
 | Packaged demonstration scenario | Implemented and tested | `demo_data/` | `tests/unit/test_demo_expectations.py`, `tests/integration/test_runner.py`, `test_reports.py` |
 | Twelve example scenarios run through the installed command | Implemented and tested | `examples/scenarios/` | `tests/integration/test_scenarios.py`, `tests/unit/test_scenario_expectations.py` |
-| Continuous integration: lint, format, tests, demo determinism, installed demo and `ask` without optional packages; the agent tests with the `agent` extra; the agent and Bedrock tests with the `bedrock` extra and stubbed responses | Implemented | `.github/workflows/ci.yml` | Three jobs on every push and pull request, on Linux. |
+| Continuous integration: lint, format, tests, demo determinism, installed demo and `ask` without optional packages; the agent tests with the `agent` extra; the agent and styled-output tests with the `agent` and `ui` extras, with no styled-output test skipped; the agent and Bedrock tests with the `bedrock` extra and stubbed responses | Implemented | `.github/workflows/ci.yml` | Four jobs on every push and pull request, on Linux. |
 
 All paths under `src/ai_cost_intelligence/` are given relative to that directory. The expected figures behind the tests are in `tests/expected/`, and `docs/testing.md` explains how they were derived and which rules each scenario covers.
 
