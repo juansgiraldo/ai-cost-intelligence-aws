@@ -1,10 +1,12 @@
 # The exact versions the Bedrock CI job installs and tests, on Python 3.11.
 # Install with: python -m pip install -c constraints/bedrock.txt -e ".[dev,bedrock]"
-# Regenerate after changing the agent or bedrock extra, from a fresh Python 3.11 environment
-# installed with constraints/agent.txt, with: python -m pip freeze --exclude-editable
+# Regenerate after changing the agent, bedrock or dev extra, from a fresh Python 3.11
+# environment installed with constraints/agent.txt and constraints/dev.txt, with:
+# python -m pip freeze --exclude-editable
 aiosqlite==0.22.1
 annotated-types==0.8.0
 anyio==4.16.0
+ast_serialize==0.13.1
 boto3==1.44.21
 botocore==1.44.21
 certifi==2026.11.20
@@ -29,10 +31,14 @@ langgraph-checkpoint-sqlite==3.1.3
 langgraph-prebuilt==1.1.3
 langgraph-sdk==0.4.14
 langsmith==0.16.8
+librt==0.17.0
+mypy==2.4.1
+mypy_extensions==1.2.0
 numpy==2.4.6
 orjson==3.13.0
 ormsgpack==1.13.1
 packaging==26.4
+pathspec==1.1.1
 pluggy==1.7.0
 pydantic==2.14.4
 pydantic_core==2.50.5

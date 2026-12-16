@@ -1,0 +1,18 @@
+# The exact versions of the development tools the main CI job installs, on Python 3.11.
+# Install with: python -m pip install -c constraints/dev.txt -e ".[dev]"
+# Regenerate after changing the dev extra, from a fresh Python 3.11 environment, with:
+# python -m pip freeze --exclude-editable
+# Every package listed here must have the same version in constraints/agent.txt and
+# constraints/bedrock.txt; tests/unit/test_constraints.py checks it.
+ast_serialize==0.13.1
+iniconfig==2.3.1
+librt==0.17.0
+mypy==2.4.1
+mypy_extensions==1.2.0
+packaging==26.4
+pathspec==1.1.1
+pluggy==1.7.0
+Pygments==2.21.0
+pytest==9.2.0
+ruff==0.17.6
+typing_extensions==4.16.0

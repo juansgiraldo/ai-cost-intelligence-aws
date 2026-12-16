@@ -1,7 +1,7 @@
 .PHONY: install install-agent install-bedrock check format test test-agent test-bedrock demo
 
 install:
-	python -m pip install -e ".[dev]"
+	python -m pip install -c constraints/dev.txt -e ".[dev]"
 
 install-agent:
 	python -m pip install -c constraints/agent.txt -e ".[dev,agent]"
