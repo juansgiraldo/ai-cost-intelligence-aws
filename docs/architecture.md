@@ -164,6 +164,6 @@ Some differences are deliberate simplifications that the design allows. Others a
 
 ---
 
-## 8. Background
+## 8. Scope of This Document
 
-The full architecture is described in the design document *Enterprise AI Cost Intelligence on AWS* ([Notion](https://app.notion.com/p/3e1b279ffbd48010937ce26016ac1783)), which includes the source-authority rules, the ingestion control plane, the table schemas and the reporting design. It is a working design document, and reading it may require access. This repository's documentation does not depend on it: everything needed to install, run and understand the program is here, and where the design document and this repository differ on what is implemented, this repository is authoritative.
+This repository's documentation is self-contained: everything needed to install, run and understand the program, and the intended AWS design as far as it is settled, is described here and in the documents it links. The source-authority rules are stated in sections 6 and 7 and in `docs/source-compatibility.md`. Parts of the AWS design that have no code yet, such as the ingestion state model, the table schemas and the reporting marts, are described only at the level of section 5. Each is documented in full alongside the code that implements it, and until then section 5 is the whole of what this repository says about it.
