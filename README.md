@@ -17,44 +17,9 @@ Token counts multiplied by prices give an estimate, not a bill. This project com
 
 ## Preview
 
-Output of the released program, version 0.2.0, on the bundled synthetic demo. The second command uses the **scripted model**: its answer is played from `examples/scripted-models/demo-variance.json`, and no model service is contacted. Abridged only where marked: the three output file paths, and the analyst's five opening lines (the input and its integrity check, the model, the session and the limits).
+![Terminal recording. The demo command reconciles the bundled synthetic scenario and prints its summary: financial review required, a usage variance of 0.120015 USD outside tolerance, ownership and allocation statuses. The scripted analyst then answers "What is the variance?" with the checked amount 0.1200150000 USD, its basis, and evidence references E10 and E3.](docs/assets/terminal-demo.gif)
 
-```text
-$ ai-cost-intelligence demo --output ./output/demo
-Run complete for scenario demo-bedrock-2026-10 (synthetic data).
-Output:
-  [three file paths omitted]
-
-Financial review: REQUIRED (consolidation_discrepancy, usage_variance_outside_tolerance)
-  This status covers the financial reconciliation only. Ownership and allocation are reported separately below.
-Usage evidence: complete; 0 relevant rejected usage record(s)
-Billing: final bill cur-2026-10-final
-Billing evidence: 0 relevant rejected billing row(s) across 2 revision(s)
-Ownership: 6 of 7 request(s) attributed, 1 unattributed, 0 in conflict (NOT fully resolved)
-Allocation: 4.664014 USD allocated, -0.793999 USD unallocated, of 3.870015 USD (NOT every line fully allocated)
-
-$ ai-cost-intelligence ask --published ./output/demo \
-    --model scripted:examples/scripted-models/demo-variance.json \
-    --question "What is the variance?"
-[opening details omitted]
-Tool activity:
-  Q1  financial_summary  ok  2 rows
-
-Question 1: answered. Each statement was checked against the facts the tools returned, and its figures are written from them.
-Reading conditions: none
-
-S1  variance amount of period: 0.1200150000 USD [calculated difference; net cost where stated, else unblended, per row]  [E10, E3]
-
-Model's explanation (not verified: only its form was checked, and it holds no numbers in digits):
-  The estimate and the bill differ by the amount in [S1].
-
-Financial review: REQUIRED (consolidation_discrepancy, usage_variance_outside_tolerance)
-Ownership: 6 of 7 attributed, 1 unattributed, 0 in conflict
-Allocation: not every line fully allocated
-
-E10  report_section: pointer /financial/period/comparison/variance_amount
-E3  report_section: pointer /billing/revisions/1/profile
-```
+*A synthetic, scripted demonstration: the demo scenario's data is synthetic, and a fixed script (`examples/scripted-models/demo-variance.json`) plays the analyst's model, so no model service is contacted. Recorded with the optional `ui` extra from the current development version, which is newer than the v0.2.0 release.*
 
 ## Why This Exists
 
