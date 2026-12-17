@@ -1,6 +1,6 @@
 # Third-Party Notices
 
-This project is licensed under the GNU Affero General Public License, version 3 only (`AGPL-3.0-only`), except for the material listed here. Each item below keeps its own licence and copyright notice and is not relicensed under the AGPL. All of it is test evidence under `tests/fixtures/source-samples/`, reproduced unchanged so that the input profiles can be checked against something other than this project's own synthetic data. None of it is installed with the package, and none of it is used by the demo, the example scenarios or their expected answers. `tests/fixtures/source-samples/README.md` records where each file came from, when it was retrieved and what it shows.
+This project is licensed under the GNU Affero General Public License, version 3 only (`AGPL-3.0-only`), except for the material listed here. Each item below keeps its own licence and copyright notice and is not relicensed under the AGPL. All of it is test evidence under `tests/fixtures/source-samples/`, reproduced unchanged so that the input profiles and the registration contract can be checked against something other than this project's own synthetic data. None of it is installed with the package, and none of it is used by the demo, the example scenarios or their expected answers. `tests/fixtures/source-samples/README.md` records where each file came from, when it was retrieved and what it shows.
 
 ## Contents
 
@@ -41,9 +41,11 @@ These files reproduce, unchanged, JSON examples published on docs.aws.amazon.com
 | `tests/fixtures/source-samples/bedrock/aws-docs-log-entry-format.json` | Amazon Bedrock User Guide, [Log entry format](https://docs.aws.amazon.com/bedrock/latest/userguide/model-invocation-logging.html#model-invocation-log-format) |
 | `tests/fixtures/source-samples/bedrock/aws-docs-request-metadata.json` | Amazon Bedrock User Guide, [Per-request metadata tagging](https://docs.aws.amazon.com/bedrock/latest/userguide/cost-mgmt-request-metadata.html) |
 | `tests/fixtures/source-samples/bedrock/aws-docs-distillation-invoke-model.json` | Amazon Bedrock User Guide, [model distillation, option 2](https://docs.aws.amazon.com/bedrock/latest/userguide/distillation-data-prep-option-2.html) |
+| `tests/fixtures/source-samples/s3-eventbridge/aws-docs-object-created.json` | Amazon S3 User Guide, [EventBridge event message structure](https://docs.aws.amazon.com/AmazonS3/latest/userguide/ev-events.html), "Object created" |
+| `tests/fixtures/source-samples/s3-eventbridge/aws-docs-object-created-multipart-upload.json` | Amazon S3 User Guide, [EventBridge event message structure](https://docs.aws.amazon.com/AmazonS3/latest/userguide/ev-events.html), "Object created (CompleteMultipartUpload)" |
 | `tests/fixtures/source-samples/cur2/aws-docs-export-manifest.json` | AWS Data Exports User Guide, [manifest example](https://docs.aws.amazon.com/cur/latest/userguide/dataexports-manifest.html) |
 
-All were retrieved on 30 November 2026.
+The Bedrock and CUR examples were retrieved on 30 November 2026, and the S3 examples on 17 December 2026. Trailing spaces at the ends of lines were removed from the S3 examples, which are otherwise unchanged.
 
 ## LiteLLM Output
 

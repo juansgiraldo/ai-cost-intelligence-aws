@@ -1,0 +1,33 @@
+{
+  "version": "0",
+  "id": "5c7d4e6f-8091-a2b3-c4d5-e6f708192a34",
+  "detail-type": "Object Created",
+  "source": "aws.s3",
+  "account": "111122223333",
+  "time": "2026-11-29T00:00:00Z",
+  "region": "us-east-1",
+  "resources": [
+    "arn:aws:s3:::amzn-s3-demo-bucket1"
+  ],
+  "detail": {
+    "version": "0",
+    "event-version": "1.3",
+    "bucket": {
+      "name": "amzn-s3-demo-bucket1"
+    },
+    "object": {
+      "key": "example-key",
+      "size": 47185920,
+      "etag": "3858f62230ac3c915f300c664312c11f-9",
+      "version-id": "IYV3p45BT0ac8hjHg1houSdS1a.Mro8e",
+      "sequencer": "617f08299329d18b"
+    },
+    "multipart-upload-event-data": {
+      "upload-id": "VXBsb2FkIElEIGZvciA2aWWpbmcncyBteS1tb3ZpZS5tMnRzIHVwbG9hZA"
+    },
+    "request-id": "N4N7GDK58NMKJ12U",
+    "requester": "111122223333",
+    "source-ip-address": "192.0.2.1",
+    "reason": "CompleteMultipartUpload"
+  }
+}
