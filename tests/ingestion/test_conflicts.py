@@ -6,11 +6,13 @@ import copy
 import pytest
 from registration_support import (
     BEDROCK_KEY,
+    LIFECYCLE_FIELDS,
     ROUTES,
     ResponseLost,
     World,
     fill_conflicts,
     routes_document,
+    sha256_checksum,
     without,
 )
 
@@ -273,3 +275,80 @@ def test_a_placement_from_a_stale_read_is_retried_against_the_map_as_it_stands()
     assert outcomes == (ConflictOutcome.OVERFLOWED, ConflictOutcome.OVERFLOWED)
     item = world.item(object_id)
     assert item["conflict_count"] == 10 and item["conflicts_overflow"] is True
+
+
+DATA = b"the bytes the winner hashed"
+OTHER = b"Y" * len(DATA)
+"""Bytes of the same length that a later read could return instead."""
+
+
+@pytest.mark.parametrize("existing", [0, 9, 10])
+def test_a_candidates_findings_are_recorded_by_one_update_that_survives_a_lost_response(
+    existing: int,
+) -> None:
+    """A verified registration whose SHA-256 checksum matched; a later candidate reads
+    different bytes, so its digest contradicts the stored one and mismatches the checksum.
+    Both findings are recorded by one conditional update, so losing its response loses
+    neither, and a retry or a fresh redelivery changes nothing."""
+    world = World()
+    location = world.store(BEDROCK_KEY, DATA, checksum=sha256_checksum(DATA))
+    assert world.register(world.event(location)).outcome is Outcome.REGISTERED
+    object_id = str(world.item(location)["object_id"])
+    fill_conflicts(world, object_id, existing)
+    winner = world.item(location)
+    assert winner["s3_checksum_agreement"] == "match" and winner["digest_state"] == "verified"
+
+    world.reader.objects[location].served = OTHER
+    writes = world.memory.writes
+    world.registry.lose_applied.append("update")
+    with pytest.raises(ResponseLost):
+        world.register(world.event(location))
+    assert world.memory.writes == writes + 1
+
+    held = world.item(location)
+    added = {k: v for k, v in held["conflicts"].items() if k not in winner["conflicts"]}  # type: ignore[union-attr, operator]
+    fields = sorted(str(entry["fields"]) for entry in added.values())  # type: ignore[index]
+    expected = {0: ["content_sha256", "s3_checksum"], 9: ["content_sha256"], 10: []}[existing]
+    assert fields == expected
+    assert held["conflict_count"] == len(held["conflicts"]) == min(existing + 2, 10)  # type: ignore[arg-type]
+    assert held["conflicts_overflow"] is (existing > 8)
+    assert held["review_hold"] is True
+    unchanged = ("conflicts", "conflict_count", "conflicts_overflow", "review_hold")
+    assert without(held, *unchanged) == without(winner, *unchanged)
+
+    retried = world.register(world.event(location))
+    assert retried.outcome is Outcome.CONFLICT_RECORDED
+    assert world.item(location) == held
+
+    world.reader.objects[location].served = None
+    redelivered = world.register(world.event(location))
+    assert redelivered.outcome is Outcome.ALREADY_REGISTERED
+    assert without(world.item(location), *LIFECYCLE_FIELDS) == without(held, *LIFECYCLE_FIELDS)
+
+
+@pytest.mark.parametrize(
+    ("existing", "outcomes"),
+    [
+        (0, (ConflictOutcome.RECORDED, ConflictOutcome.RECORDED)),
+        (9, (ConflictOutcome.RECORDED, ConflictOutcome.OVERFLOWED)),
+        (10, (ConflictOutcome.OVERFLOWED, ConflictOutcome.OVERFLOWED)),
+    ],
+)
+def test_a_candidates_findings_report_where_each_was_placed(
+    existing: int, outcomes: tuple[ConflictOutcome, ...]
+) -> None:
+    world = World()
+    location = world.store(BEDROCK_KEY, DATA, checksum=sha256_checksum(DATA))
+    world.register(world.event(location))
+    fill_conflicts(world, str(world.item(location)["object_id"]), existing)
+    world.reader.objects[location].served = OTHER
+    assert world.register(world.event(location)).conflicts == outcomes
+    after = world.item(location)
+    repeated = world.register(world.event(location)).conflicts
+    assert repeated == tuple(
+        ConflictOutcome.OVERFLOWED
+        if o is ConflictOutcome.OVERFLOWED
+        else ConflictOutcome.ALREADY_RECORDED
+        for o in outcomes
+    )
+    assert world.item(location) == after

@@ -154,11 +154,14 @@ class ResponseLost(Exception):
 
 class ScriptedRegistry:
     """A registry that applies every operation, and can then lose its response, or run a
-    step just before an operation, to interleave writes deterministically."""
+    step just before an operation, to interleave writes deterministically. `lose` loses the
+    next response of an operation, and `lose_applied` the next response of an update that
+    was applied, so a failed conditional update is never the one lost."""
 
     def __init__(self, inner: MemoryRegistry) -> None:
         self.inner = inner
         self.lose: list[str] = []
+        self.lose_applied: list[str] = []
         self.lose_later: list[list[object]] = []
         self.before: list[tuple[str, Callable[[], None]]] = []
 
@@ -197,6 +200,9 @@ class ScriptedRegistry:
     def update(self, object_id: str, change: Update) -> Item | None:
         self._step("update")
         result = self.inner.update(object_id, change)
+        if result is None and "update" in self.lose_applied:
+            self.lose_applied.remove("update")
+            raise ResponseLost("update")
         self._maybe_lose("update")
         return result
 
@@ -312,9 +318,10 @@ def deferred_registration(
     return location, str(item["object_id"])
 
 
-def fill_conflicts(world: World, object_id: str) -> None:
-    """Fill the conflict map with ten unrelated entries, leaving the hold as it is."""
-    for n in range(10):
+def fill_conflicts(world: World, object_id: str, count: int = 10) -> None:
+    """Add `count` unrelated entries to the conflict map, ten filling it, leaving the hold as
+    it is."""
+    for n in range(count):
         world.memory.update(
             object_id,
             Update(

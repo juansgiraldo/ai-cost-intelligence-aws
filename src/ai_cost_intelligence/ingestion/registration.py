@@ -347,8 +347,9 @@ def reconcile(candidate: Candidate, existing: Item, services: Services) -> Resul
     Agreement records a duplicate and changes nothing else. A contradiction is recorded as a
     conflict and sets the hold. A checksum mismatch the candidate found is recorded even when
     nothing stored contradicts it, as when the stored digest is deferred: it is a fact about
-    the stored bytes. Recording writes only the conflict fields and the hold, never the
-    candidate's facts or digest.
+    the stored bytes. Every finding is recorded by one conditional update, so a lost response
+    leaves all of them recorded or none. Recording writes only the conflict fields and the
+    hold, never the candidate's facts or digest.
     """
     now = services.timestamp()
     found = [
@@ -363,9 +364,8 @@ def reconcile(candidate: Candidate, existing: Item, services: Services) -> Resul
             Update(set=(("last_notified_at", now),), add=(("duplicate_notifications", 1),)),
         )
         return Result(Outcome.ALREADY_REGISTERED, candidate.object_id)
-    outcomes = tuple(
-        record_conflict(registry, candidate.object_id, c, services.settings.update_attempts)
-        for c in found
+    outcomes = record_conflicts(
+        registry, candidate.object_id, found, services.settings.update_attempts
     )
     return Result(Outcome.CONFLICT_RECORDED, candidate.object_id, conflicts=outcomes)
 
