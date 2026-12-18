@@ -1,0 +1,296 @@
+# Raw Object Registration
+
+This document specifies how an evidence file delivered to Amazon S3 is registered: one record per object version, written to a DynamoDB table when S3 reports that the object was created. It defines the registration record, object identity, the processing states a registration starts in, the route configuration that classifies each object, how repeated and contradictory notifications are handled, the controlled operations that may complete a registration later, the checksum fields, and the contract for the S3 event that triggers registration.
+
+**Status: specification only.** No code in this repository performs registration, no AWS resource exists for it, and nothing described here has run on AWS. `docs/implementation-status.md` lists it as planned. Statements about AWS behaviour rest on AWS documentation, cited under [Sources](#10-sources) and retrieved on 17 December 2026, and section 9 lists what remains unverified.
+
+## Contents
+
+1. [What Registration Decides](#1-what-registration-decides)
+2. [Object Identity](#2-object-identity)
+3. [The Registration Record](#3-the-registration-record)
+4. [Processing States](#4-processing-states)
+5. [Route Configuration](#5-route-configuration)
+6. [Repeated Notifications, Conflicts and Holds](#6-repeated-notifications-conflicts-and-holds)
+7. [Checksums and Digests](#7-checksums-and-digests)
+8. [The Event Contract](#8-the-event-contract)
+9. [What Remains Unverified](#9-what-remains-unverified)
+10. [Sources](#10-sources)
+
+## 1. What Registration Decides
+
+Evidence lands in a raw bucket with versioning enabled. S3 sends an `Object Created` event to Amazon EventBridge, a rule forwards it to an SQS standard queue, and a handler records that object version in the registry table. Registration decides what arrived, where it is stored, which source and scope it belongs to, which logical batch it joins, and which checksums describe it.
+
+**Arrival is not readiness.** A registration never records that a source is complete, that a batch is ready or that a bill is final, and it never decompresses, parses or reads the records inside an object. The arrival of a CUR 2.0 manifest does not mark its export execution complete, and the last hourly Bedrock log file of a day does not close that day. Readiness and completeness are decided by the batch processing that selects registered objects, per source, under the same rule the local workflow applies: a relevant record that cannot be read makes its source incomplete.
+
+**Nothing disappears silently.** Every valid event for a configured bucket ends as a registration in one of three states (section 4), including objects that could not be read or classified. An event that cannot identify an object version is not registered, and fails visibly instead (section 8).
+
+**What stays unchanged.** Registration adds no field to the canonical records, the parsers, the reports or the run manifest. `RawLineage` already carries `raw_batch_id`, `raw_object_uri`, `raw_object_version` and `ingested_at`, so lineage can be built from a registration without a contract change.
+
+## 2. Object Identity
+
+An object version is identified by its bucket, key and version id, and by nothing else. `object_id` is `stable_id("raw-object", bucket=…, key=…, version_id=…)`, the same versioned, namespaced SHA-256 identity used for usage and billing records. Bucket, key and version id are also stored as plain attributes, so the identity can be recomputed and checked. The key in the identity is `detail.object.key` exactly as delivered (section 8), and the stored bucket, key and version id are also the only location any read of the version uses.
+
+- **Repeated notifications register once.** Every notification of the same version yields the same `object_id`. The event id, the request id and the sequencer are not part of identity, so a redelivered or duplicated event finds the existing registration.
+- **New versions are new arrivals.** Overwriting a key creates a new version id, and therefore a new registration. CUR refreshes and corrected files depend on this. Two versions with identical bytes are two arrivals that share a `content_sha256`; what that means is decided after registration.
+- **What is never identity.** An event id identifies one notification and changes between redeliveries. A content hash alone would merge different deliveries of identical bytes. An ETag is neither unique nor, in general, a digest of the content (section 7).
+- **Versioning is required.** The raw buckets have versioning enabled from creation, and it is never suspended. An event without a version id, or with the literal version `null`, cannot be identified and is not registered (section 8). S3's classic notification structure documents the version id as "null or not present if the bucket isn't versioning-enabled", so either value means the bucket is misconfigured.
+- **Identity never changes.** `object_id`, `bucket`, `key` and `version_id` are written once, by the registration write. No later operation writes them: not a duplicate, a conflict, a controlled repair or a digest completion (section 6).
+
+## 3. The Registration Record
+
+A registration is one DynamoDB item per object version, with schema `raw-object-registration/v1`. Each field has one source of truth: S3-observed facts come from the event and from a version-specific `HeadObject`, computed facts from reading the version's bytes, classification from the route configuration (never from the event's own claims), and lifecycle fields from the registry.
+
+**Absent values are omitted, never null or empty.** A value that is unknown or does not apply is left out of the item, and a companion `<field>_reason` attribute names why. No attribute is ever written with DynamoDB's NULL type or as an empty string. DynamoDB leaves an item out of a secondary index when the index key attribute is absent, so an unbatched registration is simply absent from the batch index, and a condition can treat "unknown" as `attribute_not_exists`.
+
+| Field | Meaning | Source |
+| --- | --- | --- |
+| `object_id` | Partition key: the identity of the object version (section 2). | Derived from `bucket`, `key` and `version_id`. |
+| `schema` | `raw-object-registration/v1`. | Constant. |
+| `bucket`, `key`, `version_id` | The identity's inputs, and the only location registration, repair and digest completion read: the bucket, the key exactly as delivered, and the version. Written once and never changed. | Event `detail.bucket.name`, `detail.object.key` (used unchanged, section 8) and `detail.object.version-id`. |
+| `bucket_owner_account` | The account that owns the bucket. | Event `account`, which must equal the bucket's configured owner (section 5). |
+| `requester`, `create_reason` | The writer's account or service principal, and the API that created the object. Informational only. | Event `detail.requester` and `detail.reason`. |
+| `event_version`, `event_time`, `sequencer` | The event schema version, S3's event time and the per-key ordering token, from the first registered event. | Event `detail.event-version`, `time` and `detail.object.sequencer`. |
+| `size`, `s3_etag`, `s3_last_modified` | Byte size, ETag and last-modified time, with `facts_source` set to `head` or `event`. | `HeadObject` `ContentLength`, `ETag` and `LastModified`; the event's `size` and `etag` when the version could not be read. |
+| `s3_checksum` | `{algorithm, type, value, provenance}`, or omitted with `s3_checksum_reason`. | `HeadObject` with checksum mode enabled (section 7). |
+| `content_sha256`, `digest_state` | The SHA-256 of the stored bytes, and `verified` or `deferred` (with `digest_reason`). | Computed by the handler (section 7). |
+| `s3_checksum_agreement` | `match`, `mismatch` or `not_comparable`; omitted with reason `digest_deferred` while the digest is deferred. | Computed with the digest (section 7). |
+| `route_id`, `source_profile`, `object_role` | The route that matched, the delivered profile the object feeds, and the object's role within it. | Route configuration (section 5). |
+| `scope_kind`, `scope_value`, `scope_basis` | What the evidence describes (`usage_account`, `payer_account` or `gateway_namespace`), its value, and how it was established. | Route configuration (section 5). |
+| `batch_key` | The logical batch, and the key of the `by_batch` index. Omitted with `batch_key_reason` when unknown. | The route's layout (section 5). |
+| `routes_digest`, `handler_version` | The SHA-256 of the route configuration in force, and the package version. | Packaged configuration and package metadata. |
+| `discovered_at` | When this version was first registered, in ISO-8601 UTC. Never overwritten. | The handler's clock. |
+| `processing_state`, `state_reason`, `state_version` | The lifecycle state, its reason, and a counter incremented by every state change. | Registry (section 4). |
+| `review_hold` | `false` at registration, unless the registration's own checksum comparison found a mismatch. Registration only ever changes it from `false` to `true`. | Registry (section 6). |
+| `conflicts`, `conflict_count`, `conflicts_overflow` | A map of distinct conflicts keyed by fingerprint, at most ten; the number of entries in it; and whether a further distinct conflict arrived when it was full. Written at registration as an empty map, `0` and `false`, unless the registration's own checksum mismatch is already recorded in it. | Registry (section 6). |
+| `repairs` | A map of applied repairs and digest completions keyed by operation id. Written as an empty map at registration. | Registry (section 6). |
+| `duplicate_notifications`, `last_notified_at` | A redelivery counter and time. Operational telemetry, not an exact delivery count. | Registry (section 6). |
+
+**Index.** One sparse global secondary index, `by_batch`, keyed by `batch_key` and `object_id`, lists a batch's members. A registration without a `batch_key` is absent from it by design.
+
+**Times.** `discovered_at`, `event_time` and `s3_last_modified` are operational times. None is part of identity, and none enters any financial comparison.
+
+## 4. Processing States
+
+Registration sets one of three states, and no other.
+
+| State | When | What may happen next |
+| --- | --- | --- |
+| `registered` | The version was read, a route matched and its scope is known. | It is the only state batch processing may claim, and only for a recognized role. |
+| `unrouted` | No route matched, or the matching route could not establish the scope. | It waits for a person, never for batch processing. |
+| `unreadable` | The event was valid, but the version could not be read: S3 reports the version missing (`version_not_found`), or the key as delivered was not found (`key_not_found`). Its S3 facts come from the event, with `facts_source: event`. | Only controlled repair (section 6) can move it on. |
+
+A missing batch alone leaves a registration `registered`: what an unbatched object means is decided by batch processing, not by registration.
+
+**An `unrecognized_object` is registered but never processed automatically.** An object whose key falls outside its route's documented layout (section 5) is read, scoped and registered like any other, so it is recorded rather than hidden, and when its scope is known its state is `registered`. Its role says that no delivered parser accepts it, so no batch processing claims it: the claim condition excludes the role, and the object has no batch. It waits for a person, as an `unrouted` object does, until its layout is documented and a reviewed change classifies it.
+
+**The claim condition.** Registration does not claim anything, but it defines the condition every later claim must meet, so that its holds and digests are respected. A claim is a conditional update requiring `processing_state = registered`, the `state_version` the claimant read, `review_hold = false`, `digest_state = verified` and an `object_role` other than `unrecognized_object`. It sets the next state, increments `state_version` and records the claim. A hold can be set after a claim succeeds, because recording a conflict does not look at the state, so the operation that commits a claim's results must again require `review_hold = false` together with the claimed `state_version`. DynamoDB serializes writes to one item, so either the hold or the commit comes first, and both orders end safely: a hold that lands mid-processing stops the results from being committed.
+
+## 5. Route Configuration
+
+The event says which bucket and key changed, but it is not trusted to classify evidence: whoever writes an object chooses its key, so a key can name any account or period. Classification comes from a route configuration, `registration-routes/v1`, a JSON document reviewed in the repository, packaged with the handler and recorded by its SHA-256 (`routes_digest`) in every registration.
+
+```json
+{
+  "schema": "registration-routes/v1",
+  "buckets": [
+    {"name": "example-evidence-bucket", "owner_account": "111122223333"},
+    {"name": "example-cur-bucket", "owner_account": "111122223333"}
+  ],
+  "routes": [
+    {
+      "route_id": "bedrock-invocation-logs",
+      "bucket": "example-evidence-bucket",
+      "key_prefix": "bedrock/",
+      "source_profile": "bedrock-model-invocation-log/1.0",
+      "layout": "bedrock-invocation-logs",
+      "scope": {"kind": "usage_account", "allowed_accounts": ["111122223333"]}
+    },
+    {
+      "route_id": "cur-bedrock",
+      "bucket": "example-cur-bucket",
+      "key_prefix": "cur/ai-cost-export/",
+      "source_profile": "aws-cur2-bedrock/2026-11",
+      "layout": "cur2-create-new",
+      "export_name": "ai-cost-export",
+      "scope": {"kind": "payer_account", "account": "444455556666"}
+    },
+    {
+      "route_id": "gateway-payloads",
+      "bucket": "example-evidence-bucket",
+      "key_prefix": "gateway/",
+      "source_profile": "litellm-standard-logging-payload/1.111.1",
+      "layout": "unbatched",
+      "scope": {"kind": "gateway_namespace", "namespace": "gateway-production"}
+    }
+  ]
+}
+```
+
+**Fields.**
+
+- `buckets` lists every raw bucket and its owner account. An event for a bucket not listed here is not this deployment's evidence (section 8).
+- A route names a unique `route_id`, a listed `bucket`, a literal `key_prefix`, one of the three delivered `source_profile` identifiers, a `layout` that gives each object its role and batch, and a `scope`. A key matches a route when it starts with the route's `key_prefix` in the route's bucket.
+- `layout` must suit the profile: `bedrock-invocation-logs` for the Bedrock profile, `cur2-create-new` (with `export_name`) for the CUR profile, and `unbatched` for the LiteLLM profile.
+- `scope.kind` must suit the profile: `usage_account` with `allowed_accounts` for Bedrock, `payer_account` with `account` for CUR, and `gateway_namespace` with `namespace` for LiteLLM.
+
+**Loading refuses** a configuration with another schema, a duplicate `route_id` or bucket, a route on an unlisted bucket, a `key_prefix` that is empty or does not end in `/`, two prefixes in one bucket where one starts with the other, an unknown profile, a layout or scope kind that does not suit its profile, or an account id that is not twelve digits. A key therefore matches at most one route, and a prefix such as `logs/` never matches `logs2/`.
+
+**Bedrock invocation logs: the usage account.** Bedrock delivers log files under `{prefix}/AWSLogs/{account}/BedrockModelInvocationLogs/`, to a bucket in the same account and Region as the logging configuration. Below that folder, AWS's sample delivery is partitioned by Region and hour, `{region}/{YYYY}/{MM}/{DD}/{HH}/`, but the logging page does not document that partition. Relative to the route's prefix:
+
+| Key | Role | Scope | Batch |
+| --- | --- | --- | --- |
+| `AWSLogs/{account}/BedrockModelInvocationLogs/{region}/{YYYY}/{MM}/{DD}/{HH}/{file}.json.gz` | `invocation_log` | `usage_account` = `{account}`, basis `key_segment_allowed`, when `{account}` is in `allowed_accounts` | `{route_id}/{account}/{region}/{YYYY-MM-DD}` |
+| Any other key under `AWSLogs/{account}/BedrockModelInvocationLogs/` | `unrecognized_object` | As above | Omitted, `layout_not_recognized` |
+| A key without that account folder | `unrecognized_object` | Omitted, `account_segment_missing` | Omitted, `layout_not_recognized` |
+
+An account not in `allowed_accounts` gives scope reason `account_not_allowed`. Either scope reason makes the object `unrouted`. That the account in the path is the invoking account is an inference: the documentation does not state it, so the parser still checks each record's `accountId` against the scenario's scope. Bedrock also uploads request and response bodies larger than 100 KB, and binary data, as separate objects "under the data prefix", without documenting that prefix; such objects are `unrecognized_object`, registered but never processed automatically (section 4), until that prefix is documented or observed.
+
+**CUR 2.0 exports: the payer account, never the usage account.** An export is defined in, and delivered by, one known account, so the route fixes the scope as `payer_account`, basis `configured`. Usage accounts are row facts, which the delivered CUR parser checks row by row against the scenario's source account, separately from the payer account. A registration never records a usage account for a CUR object, and the payer account never stands in for one. Automatic batching needs the "create new" export mode, in which every execution is kept under its own folder, matching the delivered profile's rule that one execution is one revision. The route's `key_prefix` is `{prefix}/{export-name}/`, and relative to it:
+
+| Key | Role | Batch |
+| --- | --- | --- |
+| `data/BILLING_PERIOD=YYYY-MM/{timestamp}-{execution-id}/{file}` | `data_file` | `{route_id}/{export_name}/BILLING_PERIOD=YYYY-MM/{timestamp}-{execution-id}` |
+| `metadata/BILLING_PERIOD=YYYY-MM/{timestamp}-{execution-id}/{manifest}` | `execution_manifest` | The same batch as its execution's data files |
+| `metadata/BILLING_PERIOD=YYYY-MM/{manifest}` | `latest_manifest_pointer` | Omitted, `latest_manifest_pointer` |
+| `data/BILLING_PERIOD=YYYY-MM/{file}` | `data_file` | Omitted, `overwrite_mode_unsupported` |
+| Any other key | `unrecognized_object` | Omitted, `layout_not_recognized` |
+
+`{manifest}` is `{export_name}-Manifest.json` or `Manifest.json`: the delivery page names the file both ways, so either is accepted until that is settled. In "create new" mode the manifest directly under the partition folder is overwritten on every refresh and always describes the latest one; in "overwrite" mode it is the only manifest. Either way it belongs to no single execution, so it forms no batch.
+
+**LiteLLM gateway payloads: a gateway namespace.** The scope is `gateway_namespace`, basis `configured`. LiteLLM has no AWS-native delivery path, and the layout of delivered gateway payloads is not yet defined, so the `unbatched` layout gives role `gateway_payload` and no batch, with reason `no_batch_rule`.
+
+**Unknown values are never guessed.** A value the configuration cannot establish is omitted with its reason, never filled from the event. No matching route, or an unknown scope, makes the object `unrouted`, with `route_id` omitted and reason `no_route` in the first case. A missing batch alone leaves it `registered`.
+
+**Bucket owner versus evidence scope.** `bucket_owner_account` says only who owns the bucket. It can differ from every scope value, for example when a log-archive account owns the raw buckets. It is recorded separately and is never used as a scope.
+
+## 6. Repeated Notifications, Conflicts and Holds
+
+Every write is a single-item conditional operation, so registration needs no lock and no multi-item transaction.
+
+**The registration write.** The handler builds the candidate item with its state, `state_version` 0, `review_hold` false, an empty `conflicts` map with `conflict_count` 0 and `conflicts_overflow` false, an empty `repairs` map, and `discovered_at`. When the handler's own checksum comparison found a mismatch (section 7), the candidate instead carries that conflict in its map, with `conflict_count` 1 and `review_hold` true. The mismatch is therefore part of the item from the first write: no claim can see the version without its hold, and no failure after the write can lose the mismatch, because a retry finds an item that already records it. It writes the item with `PutItem` on the condition `attribute_not_exists(object_id)`, asking for the existing item back when the condition fails (`ReturnValuesOnConditionCheckFailure: ALL_OLD`).
+
+- **Concurrent registrations.** Two handlers registering the same version at once both attempt the conditional write. DynamoDB applies one; the other receives the winner's item, finds no contradiction and records a duplicate, unless it found a checksum mismatch of its own (below). There is one item, with the winner's `discovered_at`.
+- **A lost response.** If a write succeeded but its response was lost, the retry's condition fails against the handler's own earlier item, which agrees with it. The outcome is `already_registered`, which the handler treats as success.
+- **Duplicates.** A repeated notification adds one to `duplicate_notifications` and sets `last_notified_at`, and changes nothing else. The counter is telemetry: a retried update can count twice and a notification lost upstream is never counted, so no decision, condition or report reads it.
+
+**Unknown versus contradictory.** When the item already exists, the candidate's facts are compared with the stored ones field by field. Known and equal is agreement. Known and different is a contradiction, and so a conflict. Unknown on either side is never a conflict: an omitted field, an event-sourced fact compared with nothing, a deferred digest and an unreported S3 checksum are unknown, not different. The compared facts are bucket, key, version id, size, ETag, the S3 checksum, `content_sha256`, and the classification (route, profile, role, scope and batch). A classification that differs from the stored one, for example after the routes changed, is a contradiction; a changed `routes_digest` alone is not. Operational and lifecycle fields are never compared. A repeated notification never writes a newly known value over an omitted one.
+
+**A mismatch found by a candidate whose write failed.** A candidate that hashed the version and found that its digest disagrees with a comparable S3 checksum (section 7) has found a fact about the stored bytes, not about the registration it lost to. When its conditional write fails, that finding is not discarded as a duplicate, even when no stored field contradicts it because the existing item's digest is deferred or its checksum agreement unknown. The handler records the mismatch as a conflict through the conditional conflict operation below, with the mismatch's own fingerprint, which sets the hold, or sets `conflicts_overflow` and the hold when the map is full. That operation writes only the conflict fields and the hold: it preserves the identity, `discovered_at`, `processing_state`, `state_version` and the stored digest fields, and it never writes the candidate's digest over a deferred one, which only digest completion fills in. The fingerprint is the same one the registration write and digest completion use for that mismatch, so a retry, a redelivery, or a winner that had already recorded the same mismatch leaves a single entry.
+
+**Recording a conflict.** Each contradiction is fingerprinted by the SHA-256 of the field names and both values. One conditional update adds it to `conflicts`, sets `review_hold` and adds one to `conflict_count`, on the condition that the item exists, that the fingerprint is not yet recorded and that the map holds fewer than ten entries. If the fingerprint is already present, the conflict was recorded before and nothing more is written, so recording is idempotent. If the map is full, a second conditional update sets `review_hold` and `conflicts_overflow` to `true` instead. Both are fixed values, so repeating that update changes nothing: a contradiction delivered again after the map filled, or recorded again after a lost response, leaves the item exactly as the first attempt did. The map therefore never exceeds ten entries, `conflict_count` always equals the number of entries, and the hold is set in every case. How many further distinct contradictions arrived after the map filled is not counted, because counting them exactly would require keeping their fingerprints; `conflicts_overflow` says only that at least one did. The notification is then acknowledged, because a retry cannot resolve a contradiction.
+
+**Holds.** A hold is set by any conflict, any checksum mismatch and any repair that finds a contradiction. Registration never releases one: releasing a hold is a reviewed manual action outside registration.
+
+**Discovery time and advanced state are preserved.** No operation writes `discovered_at` after the registration write. No operation other than the controlled repair of an `unreadable` registration writes `processing_state`, `state_version` or any fact field, except that digest completion fills in the digest fields. A late notification for a version that has already been claimed or processed leaves its state as it is.
+
+**Controlled repair of an `unreadable` registration.** Repair reads the version again at exactly the stored bucket, key and version id, and nowhere else, so it can never change which object a registration describes. Because S3 reads are strongly consistent, a `version_not_found` or `key_not_found` registration normally stays unreadable, and repairing it simply fails; repair exists so that re-checking a registration is conditional, recorded and unable to change its identity. It does not correct a key encoding (section 8). Repair is a separate operation, invoked by an operator with an `object_id`, a reason and an operation id, never by a notification, so a redelivered event cannot change state. It reads the item and its `state_version`, and first recomputes `object_id` from the stored `bucket`, `key` and `version_id`, refusing an item where they disagree. It then reads the stored bucket, key and version id again, computes the digest under the same bounds as registration and compares the new facts with every stored fact, event-sourced ones included.
+
+- **Agreement:** one conditional update writes the head-sourced facts, the digest and the classification, sets the state to `registered` or `unrouted`, increments `state_version` and records the operation in `repairs`. Its condition requires `processing_state = unreadable`, the `state_version` read, no hold, and an operation id not yet in `repairs`. A checksum mismatch found by the repair is recorded by this same update, as at registration, so the item never leaves `unreadable` without its hold.
+- **Contradiction:** a conflict is recorded and the hold set; the state stays `unreadable`.
+- **The read fails again:** nothing changes.
+
+Repair never writes `object_id`, `bucket`, `key`, `version_id` or `discovered_at`, and nothing outside the `unreadable` state can be repaired.
+
+**Completing a deferred digest.** For a `registered` item whose digest is `deferred`, digest completion reads the stored bucket, key and version id and computes its SHA-256 without the registration bounds, together with the S3 checksum when that is comparable (section 7). One conditional update writes `content_sha256`, sets `digest_state` to `verified`, writes `s3_checksum_agreement` and records the operation in `repairs`, on the condition that the digest is still deferred and absent and the operation id is new. When the checksums disagree, the same update also records the mismatch as a conflict and sets the hold, so a digest never becomes `verified` without the hold its mismatch requires. The update is chosen from the item the operation read and is conditional on it: it adds the conflict while the map has room, sets `conflicts_overflow` when the map is full, and leaves the conflicts as they are when the same mismatch is already recorded, for example by a candidate whose registration write failed. An incomplete read writes nothing. Digest completion never changes `processing_state`, `state_version` or the identity fields.
+
+## 7. Checksums and Digests
+
+Three different values are kept apart, each in its own field with its own provenance.
+
+**ETag (`s3_etag`): not a checksum.** The S3 API reference states that an ETag "may or may not be an MD5 digest of the object data", depending on how the object was created and encrypted. It is not one for objects encrypted with SSE-KMS or SSE-C, nor for any object created by a multipart upload, whatever its encryption; AWS's multipart example shows such an ETag, ending in `-9`. The ETag is stored as an opaque value, used only to compare the event with `HeadObject`, and never used for integrity or identity.
+
+**S3 checksum (`s3_checksum`): reported, not verified.** `HeadObject` with the version id, the expected bucket owner and checksum mode enabled returns the stored checksum (`ChecksumCRC32`, `ChecksumCRC32C`, `ChecksumCRC64NVME`, `ChecksumSHA1` or `ChecksumSHA256`) and its type, `FULL_OBJECT` or `COMPOSITE`. The algorithm, the type and the value are recorded verbatim, with provenance `s3:HeadObject`. CRC64NVME is S3's default when the writer supplies no checksum. A composite checksum is computed from part checksums, so it is not a digest of the whole content and is never compared with one. When nothing is returned, the field is omitted with `s3_checksum_reason: not_reported`; algorithms the SDK in use does not return are treated the same way, never guessed.
+
+**Content digest (`content_sha256`): computed, within bounds.** The handler streams the exact version with a version-specific `GetObject` in 1 MiB chunks, without buffering the whole object or writing it to disk, and computes SHA-256 over the stored bytes without decompressing them. That is the same algorithm and byte basis as the run manifest's input digests. Provenance is `computed:sha256:stored-bytes`.
+
+- **Complete reads only.** The handler counts the bytes it hashes, and accepts the digest only if the stream ends exactly at `HeadObject`'s `ContentLength`. A stream that ends early or runs past it is an incomplete read: the notification fails and is retried, and nothing is recorded from it.
+- **Size bound.** Objects larger than 64 MiB are not read at registration. Their digest is `deferred` with reason `exceeds_digest_limit`, and they wait for digest completion before they can be claimed.
+- **Time bound.** Before each chunk, the handler checks the time left in its invocation against a configured safety margin. When the margin is reached it stops hashing and registers the digest as `deferred` with reason `time_budget_exhausted`, so the registration itself is never lost to a timeout.
+- **No partial digests.** An unfinished read discards its hash state. No partial digest, intermediate state or resume offset is ever stored, and digest completion always hashes the version again from its first byte.
+
+**Agreement with S3.** When the S3 checksum is `FULL_OBJECT` and its algorithm is SHA-256, SHA-1 or CRC32, which the standard library can compute, the handler computes it on the same pass and records `s3_checksum_agreement` as `match` or `mismatch`. Otherwise it records `not_comparable`. A deferred digest leaves nothing to compare, so the field is omitted with reason `digest_deferred` until digest completion computes both values. A mismatch records a conflict and sets the hold. A stored digest is always written together with its mismatch: by the registration write when the digest is computed at registration, by a repair's update, or by the completing update when it is completed later (section 6). A candidate whose registration write failed records its mismatch through the conflict operation instead, because the existing item, not the candidate, is what is kept. Every one of these uses one fingerprint for a given mismatch, computed from the field name `s3_checksum`, the reported value and the computed value, so the same mismatch is recorded once however many operations find it. A digest is never stored without the outcome of its comparison.
+
+## 8. The Event Contract
+
+**The documented event.** S3 documents the `Object Created` event it sends to EventBridge with two examples: an object created by `PutObject`, and one created by `CompleteMultipartUpload`. Both are committed unchanged under `tests/fixtures/source-samples/s3-eventbridge/`, with their provenance. The fields registration uses are:
+
+| Field | Meaning (S3 documentation) | Use |
+| --- | --- | --- |
+| `source`, `detail-type` | `aws.s3` and `Object Created`. | Required. |
+| `account` | "The 12-digit AWS account ID of the bucket owner." | Must equal the bucket's configured owner. |
+| `resources` | The bucket's ARN. | Must contain the bucket's ARN. |
+| `time` | The time the event occurred. | Recorded as `event_time`. |
+| `detail.event-version` | The event schema version, `major.minor`. | The version rule below. |
+| `detail.bucket.name` | The bucket. | Required; must be a configured bucket. |
+| `detail.object.key` | The object key. | Required; used unchanged. |
+| `detail.object.version-id` | The object version. | Required; not `null`. |
+| `detail.object.size`, `detail.object.etag`, `detail.object.sequencer` | Size, ETag and ordering token. | Recorded when present. |
+| `detail.requester`, `detail.reason` | "AWS account ID or AWS service principal of requester", and the creating API: `PutObject`, `POST Object`, `CopyObject` or `CompleteMultipartUpload`. | Recorded when present. Every documented reason is accepted. |
+
+**The schema version rule.** S3 increments the major version for a change that is not backward compatible, and the minor version for one that adds fields or event types, and recommends "an equal-to comparison on the major version number" together with "a greater-than-or-equal-to comparison on the minor version" to ensure the expected fields are present. S3 publishes no version history, so no field registration needs can be tied to a particular minor version; every current example shows `1.3`, while the field's own definition gives `1.1` as its example. Registration therefore requires major version `1`, accepts any minor version, and checks directly that each field it needs is present, which is the purpose S3 gives the minor comparison. A malformed version, or a major version other than `1`, fails with reason `unsupported_event_version`. A missing required field fails with its own reason whatever the version: `missing_bucket`, `missing_key` or `missing_version_id`. Optional fields are recorded when present and otherwise omitted with a reason. Unknown fields, such as the bucket's `aws-generated-tags` and the `multipart-upload-event-data` block in the examples, are ignored. The top-level `version` is an EventBridge envelope field that S3 says "is not used for schema versioning", and `detail.version` is documented only as "Currently 0 (zero) for all events"; neither is checked. If a later change depends on a field that S3 documents as introduced in a particular minor version, that version becomes the minimum, with the source cited.
+
+**The key is used unchanged.** S3's classic event notifications URL-encode the key ("`red flower.jpg` becomes `red+flower.jpg`"). The EventBridge documentation says nothing either way, and its example key cannot show it. Registration uses `detail.object.key` exactly as delivered and never decodes it. If that assumption is wrong, objects whose keys contain spaces or reserved characters are registered as `unreadable` with reason `key_not_found`, never under a guessed decoding. Controlled repair cannot recover them, because it reads only the stored key. If the assumption proves wrong, the stored key, and so the identity, of every affected registration is wrong, and correcting them needs a separately designed procedure, a migration of those registrations or their re-registration under the correct key, which decides how old and new identities relate. That procedure is outside this specification and the implementation it describes.
+
+**Version-specific reads.** Every read names the version id and the expected bucket owner, and none reads the latest version. A version missing before the handler runs is registered as `unreadable` with reason `version_not_found`, using the event's size and ETag. Access denied is a configuration fault, and throttling and server errors are transient: in each case the notification fails and is retried.
+
+**Outcomes.**
+
+| Situation | Outcome |
+| --- | --- |
+| A valid event, a readable version, a matching route and a known scope | `registered` |
+| A valid event and a readable version, with no matching route or an unknown scope | `unrouted` |
+| A readable version whose comparable S3 checksum disagrees with the computed one | `registered` or `unrouted`, written with the conflict recorded and the hold set |
+| A valid event whose version or key cannot be found | `unreadable` |
+| The same version again, agreeing with the stored facts | Duplicate recorded; nothing else changes |
+| The same version again, contradicting a stored fact | Conflict recorded and hold set; acknowledged |
+| The same version again, from a candidate that found a checksum mismatch, whatever the stored digest | Mismatch recorded as a conflict and hold set, with identity, discovery time and state preserved; acknowledged |
+| An event for an unlisted bucket, or whose `account` is not that bucket's owner, or whose `resources` lacks the bucket | Not registered; dropped with a log entry and a metric, because it is not this deployment's evidence |
+| A missing or `null` version id, an unsupported or malformed event version, or a missing bucket or key | Not registered; fails with its reason and reaches a dead-letter queue after its retries |
+| Access denied, throttling, a server error or an incomplete read | Not registered; retried, then dead-lettered if it keeps failing |
+
+**Delivery is late, repeated and unordered.** Registration does not depend on order or on single delivery, because AWS documents neither at any hop:
+
+- S3 event notifications "are designed to be delivered at least once", typically "in seconds but can sometimes take a minute or longer"; they "aren't guaranteed to arrive in the same order that the events occurred", and S3's retries can cause "duplicate S3 Event Notifications for the same object event". These statements are made for S3 event notifications in general, with EventBridge among their destinations.
+- In EventBridge, "the same rule can run more than once for a single event", and delivery to a target is retried for up to 24 hours.
+- SQS standard queues provide at-least-once delivery: "more than one copy of a message might be delivered", and messages can arrive out of order.
+- Lambda event source mappings "process each event at least once, and duplicate processing of records can occur", and AWS recommends idempotent function code.
+
+Identity is per version, the conditional write makes duplicates harmless, and conflict recording is idempotent. `event_time` and `sequencer` are recorded for diagnosis only: sequencers compare only between events for the same key, after left-padding the shorter with zeros. A delayed event for an older version registers that version as its own arrival; which version is current for a period is decided after registration. No delivery guarantee covers an object whose event is never sent; detecting one needs a comparison of the bucket's versions with the registry, which registration does not perform.
+
+## 9. What Remains Unverified
+
+Nothing in this document has been exercised on AWS. In particular:
+
+- **Key encoding.** That `detail.object.key` in EventBridge events is the stored key, not URL-encoded. It needs a run with keys containing spaces and reserved characters. If it is wrong, the affected registrations need the separate migration or re-registration procedure described in section 8.
+- **Bedrock layout.** The hour partition below the account folder comes from an AWS sample delivery, not from the documentation. Where Bedrock writes bodies larger than 100 KB is not documented.
+- **CUR manifest name.** Whether the manifest is named `Manifest.json` or `{export-name}-Manifest.json` in practice.
+- **Event fields.** That real events carry every field the examples show, at the event version they show.
+- **Bounds.** That a 64 MiB object can be hashed well within the handler's time limit, which sets the safety margin and the function timeout.
+- **Unnotified objects.** How often, if ever, an object arrives without an event.
+
+## 10. Sources
+
+AWS pages were retrieved on 17 December 2026.
+
+- **S3 and EventBridge:** [EventBridge event message structure][s3-ev-events], including both "Object Created" examples and the `event-version` rule; [Enabling EventBridge][s3-enable-eb]; [Event notifications][s3-notifications]; [Event ordering and duplicate events][s3-event-types]; [Classic event message structure][s3-content-structure], for the URL-encoded key, the version id of an unversioned bucket and sequencer comparison.
+- **EventBridge, SQS and Lambda:** [EventBridge troubleshooting][eb-troubleshooting]; [SQS standard queues][sqs-standard]; [Lambda with SQS][lambda-sqs].
+- **Integrity:** [S3 `Object` and its ETag][s3-object]; [Checking object integrity][s3-integrity]; [Checking object integrity for uploads][s3-integrity-upload], for full-object and composite checksums.
+- **Delivery layouts:** [Bedrock model invocation logging][bedrock-logging]; [Data Exports delivery][export-delivery].
+- **DynamoDB:** [`PutItem`][ddb-putitem], including `ReturnValuesOnConditionCheckFailure`; [sparse indexes][ddb-sparse].
+
+[s3-ev-events]: https://docs.aws.amazon.com/AmazonS3/latest/userguide/ev-events.html
+[s3-enable-eb]: https://docs.aws.amazon.com/AmazonS3/latest/userguide/enable-event-notifications-eventbridge.html
+[s3-notifications]: https://docs.aws.amazon.com/AmazonS3/latest/userguide/EventNotifications.html
+[s3-event-types]: https://docs.aws.amazon.com/AmazonS3/latest/userguide/notification-how-to-event-types-and-destinations.html
+[s3-content-structure]: https://docs.aws.amazon.com/AmazonS3/latest/userguide/notification-content-structure.html
+[eb-troubleshooting]: https://docs.aws.amazon.com/eventbridge/latest/userguide/eb-troubleshooting.html
+[sqs-standard]: https://docs.aws.amazon.com/AWSSimpleQueueService/latest/SQSDeveloperGuide/standard-queues.html
+[lambda-sqs]: https://docs.aws.amazon.com/lambda/latest/dg/with-sqs.html
+[s3-object]: https://docs.aws.amazon.com/AmazonS3/latest/API/API_Object.html
+[s3-integrity]: https://docs.aws.amazon.com/AmazonS3/latest/userguide/checking-object-integrity.html
+[s3-integrity-upload]: https://docs.aws.amazon.com/AmazonS3/latest/userguide/checking-object-integrity-upload.html
+[bedrock-logging]: https://docs.aws.amazon.com/bedrock/latest/userguide/model-invocation-logging.html
+[export-delivery]: https://docs.aws.amazon.com/cur/latest/userguide/dataexports-export-delivery.html
+[ddb-putitem]: https://docs.aws.amazon.com/amazondynamodb/latest/APIReference/API_PutItem.html
+[ddb-sparse]: https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/bp-indexes-general-sparse-indexes.html

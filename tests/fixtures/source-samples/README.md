@@ -1,6 +1,6 @@
 # Source Samples
 
-These files are examples of the three evidence formats as their producers publish or emit them. They are kept so that the input profiles can be checked against something other than our own synthetic data. None of them is a real export from an AWS account, and none is used by the example scenarios or their expected answers. `docs/source-compatibility.md` explains what each one shows. The samples published by AWS and the payloads written by LiteLLM keep their own licences, listed in `THIRD-PARTY-NOTICES.md` at the top of the repository.
+These files are examples of the three evidence formats as their producers publish or emit them, and of the S3 event that announces a delivered file. They are kept so that the input profiles, and the registration contract in `docs/raw-object-registration.md`, can be checked against something other than our own synthetic data. None of them is a real export from an AWS account, and none is used by the example scenarios or their expected answers. `docs/source-compatibility.md` explains what each one shows. The samples published by AWS and the payloads written by LiteLLM keep their own licences, listed in `THIRD-PARTY-NOTICES.md` at the top of the repository.
 
 Every sample has one of three evidence levels, and a level is never upgraded without new evidence:
 
@@ -60,6 +60,17 @@ A second, separate capture recorded what the proxy logs when a request is retrie
 | `litellm/scenarios/proxy-1.111.1-scenario-summary.json` | Derived | For each request: the HTTP status and LiteLLM response headers the client received, the stub's attempts and a digest of every payload written during the request's window, with whether its call id matched the one sent. |
 
 Requests were sent one at a time. After each, the script waited until the payload file had been quiet for four seconds, so the number of payloads per request was observed, not assumed. The run that produced these files checked the counts that two earlier exploratory runs had observed, and matched them. The original five-request capture was rerun against the extended stub and passed every one of its checks. The keys, the team and the call ids are throwaway local values. No key appears in any file. `litellm/capture/validate_scenarios.py` checks every committed payload against the stub's attempts, the configured deployments and the captured metadata outcomes, and `tests/unit/test_litellm_capture_evidence.py` runs it offline. A later live rerun with that validation active passed and was not committed.
+
+## S3 Events Through EventBridge
+
+Both files were retrieved on 17 December 2026 from the S3 User Guide's [EventBridge event message structure](https://docs.aws.amazon.com/AmazonS3/latest/userguide/ev-events.html) page. They were extracted programmatically from the page's code blocks, not retyped. The only change is that trailing spaces at the ends of lines were removed and a final newline added; the JSON is otherwise unchanged.
+
+| File | Level | Source | Notes |
+| --- | --- | --- | --- |
+| `s3-eventbridge/aws-docs-object-created.json` | Official example | The "Object created" example. SHA-256 `255937c459697d721d8ffef90dae8bcbc71edc8f305a8ae8b9e5c64b71ee30ec` (1,061 bytes). | Reason `PutObject`, event version `1.3`, with a version id, size, ETag and sequencer. The bucket carries `aws-generated-tags`, a field registration ignores. The key, `example-key`, has no characters that would show whether keys are URL-encoded. |
+| `s3-eventbridge/aws-docs-object-created-multipart-upload.json` | Official example | The "Object created (CompleteMultipartUpload)" example. SHA-256 `57a4e1dc4d7dcd31702355cafb0da8f4969d98ee5298e2f1a9b7ee68c92f4a8d` (897 bytes). | Reason `CompleteMultipartUpload`, event version `1.3`, with a `multipart-upload-event-data` block holding only the upload id. Its ETag ends in `-9`, the multipart form that is not an MD5 digest of the content. |
+
+The examples show the documented shape only. The account ids, bucket, key, version ids and request ids are placeholders, and nothing here shows what a live bucket sends, how often an event is repeated, or whether a real key is URL-encoded.
 
 ## CUR 2.0 Data Exports
 

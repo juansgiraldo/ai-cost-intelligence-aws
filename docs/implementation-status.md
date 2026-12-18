@@ -79,7 +79,7 @@ Every component in this table is described in the architecture and none is imple
 | Ingestion | S3 raw evidence buckets, with versioning and retention | Planned, not implemented | None. The run manifest's input digests are the local stand-in for raw-object identity. |
 | Ingestion | Bedrock model invocation logging and CUR 2.0 data export delivery | Planned, not implemented | The Bedrock and CUR parsers, once their profiles are verified. |
 | Ingestion | LiteLLM with OpenTelemetry, Kinesis and Firehose | Planned, not implemented | The LiteLLM parser, once its profile is verified. |
-| Ingestion | EventBridge rules and a Lambda function registering raw objects in DynamoDB | Planned, not implemented | None. |
+| Ingestion | EventBridge rules and a Lambda function registering raw objects in DynamoDB | Planned, not implemented | None. The registration record, identity, states, route configuration and event contract are specified in `docs/raw-object-registration.md`. |
 | Ingestion | Completeness established from source evidence, batch selection and leases | Planned, not implemented | The completeness rule for relevant rejections, in the runner. Locally, completeness is declared in the manifest. |
 | Ingestion | Pull adapters for providers without native delivery | Planned, not implemented | None. |
 | Normalization | Glue jobs normalizing usage and billing into Iceberg tables | Planned, not implemented | Parsers, identities and deduplication. |

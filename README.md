@@ -240,7 +240,7 @@ The financial calculations live in a shared Python core. The local runner assemb
 | [`examples/scenarios/`](examples/scenarios/) | Runnable synthetic examples. |
 | [`examples/scripted-models/`](examples/scripted-models/) | Scripts for the analyst's offline scripted model. |
 | [`tests/`](tests/) | Unit, acceptance and integration tests, plus independent expected answers. |
-| [`docs/`](docs/) | Usage, input contracts, report format, CLI behaviour, testing, architecture and implementation status. |
+| [`docs/`](docs/) | Usage, input contracts, report format, CLI behaviour, testing, architecture, the raw object registration specification and implementation status. |
 
 ## Development
 
@@ -313,6 +313,7 @@ Additional providers, currency conversion and dashboards are future extensions. 
 | [Testing](docs/testing.md) | Understand verification, scenario coverage and its limits. |
 | [Expected Answers](tests/expected/README.md) | Trace reported figures to independent worked calculations. |
 | [Architecture](docs/architecture.md) | See how the local workflow works and how it maps to the intended AWS design. |
+| [Raw Object Registration](docs/raw-object-registration.md) | Review how evidence files delivered to S3 are to be registered. A specification; nothing implements it yet. |
 | [Implementation Status](docs/implementation-status.md) | Check what is implemented and tested, what is planned, and which formats are synthetic. |
 | [Changelog](CHANGELOG.md) | Read the release notes. |
 
