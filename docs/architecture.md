@@ -71,6 +71,7 @@ The package is divided by responsibility, and dependencies point in one directio
 | `contracts/` | The canonical records: usage observations, billing lines and snapshots, rates, reconciliation groups and results, lineage. Pure data with validation, no I/O. |
 | `scenario/` | The vocabulary of a scenario's files that both the loader and the parsers need: the declarations, the model catalog and the strict JSON reader. |
 | `normalization/` | Stable identities for usage and billing, deduplication, and the parsers that turn evidence files into canonical records. |
+| `ingestion/` | Raw object registration as `docs/raw-object-registration.md` specifies it: the event contract, routes, identity, checksums, conflicts, repair and the claim condition. Storage and object reads go through protocols, implemented here only in memory. It imports nothing but the standard library, the stable identity and the source declarations, and nothing else in the package imports it. |
 | `reconciliation/` | Consolidation, pricing, revision replay, period comparison, the cost bridge and the allocation arithmetic. |
 | `attribution/` | Ownership resolution and the allocation policy, which decides what may be divided and on which basis. |
 | `application/` | Scenario loading and the runner that connects every step above. It reads files but writes nothing. |
@@ -85,7 +86,7 @@ The package is divided by responsibility, and dependencies point in one directio
 
 The analyst sits above `application/` and `reporting/` and changes neither; only `cli.py` and `ui/` import it, and `ui/` reads only its rendering and its read-only tools, never the agent or a provider. Only `ui/`'s layout modules import Rich; they are imported, by `cli.py` and the analyst's terminal, only once a stream is a terminal. Only `cli.py` and the Bedrock adapter import `analyst/agent/`, and `cli.py` does so only inside the command that needs it, so every other command, `--tool` and `--preview-data` included, runs without the optional packages. Only the Bedrock adapter imports the AWS libraries.
 
-**Files and code:** `src/ai_cost_intelligence/`; `tests/unit/test_layering.py`, which fails if `normalization/` or `scenario/` ever depends on `application/`, `reporting/` or `cli.py`, or if the analyst's packages are imported where they do not belong.
+**Files and code:** `src/ai_cost_intelligence/`; `tests/unit/test_layering.py`, which fails if `normalization/` or `scenario/` ever depends on `application/`, `reporting/` or `cli.py`, if the analyst's packages are imported where they do not belong, or if `ingestion/` imports anything beyond its allowed dependencies or reaches a network library.
 
 ---
 
@@ -167,4 +168,4 @@ Some differences are deliberate simplifications that the design allows. Others a
 
 ## 8. Scope of This Document
 
-This repository's documentation is self-contained: everything needed to install, run and understand the program, and the intended AWS design as far as it is settled, is described here and in the documents it links. The source-authority rules are stated in sections 6 and 7 and in `docs/source-compatibility.md`. Parts of the AWS design that have no code yet, such as batch selection, the table schemas and the reporting marts, are described only at the level of section 5. Each is documented in full alongside the code that implements it, and until then section 5 is the whole of what this repository says about it. The exception is raw object registration: its contract is specified in `docs/raw-object-registration.md` before any code, so that it can be reviewed first, and that document states that nothing implements it yet.
+This repository's documentation is self-contained: everything needed to install, run and understand the program, and the intended AWS design as far as it is settled, is described here and in the documents it links. The source-authority rules are stated in sections 6 and 7 and in `docs/source-compatibility.md`. Parts of the AWS design that have no code yet, such as batch selection, the table schemas and the reporting marts, are described only at the level of section 5. Each is documented in full alongside the code that implements it, and until then section 5 is the whole of what this repository says about it. The exception is raw object registration: its contract is specified in full in `docs/raw-object-registration.md`, and its logic is implemented in `ingestion/` and tested offline, with no AWS adapter, handler or infrastructure.

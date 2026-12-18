@@ -19,6 +19,12 @@ the optional `ui` dependency, and only its layout modules do so at import time: 
 itself and its labels import Rich only inside the function that decides to use it, so
 importing the command line or `ui` loads no Rich. It may read the analyst's plain modules,
 its rendering views among them, but never the agent or a provider.
+
+Registration in `ingestion` stands apart from the rest. It imports only the standard library,
+the stable identity in `normalization.identity` and the source declarations in
+`scenario.declarations`, reaches no network library, and loads no socket when imported: its
+storage and object reads come through protocols that tests fill with in-memory stand-ins.
+Nothing else in the package imports it.
 """
 
 import ast
@@ -67,6 +73,11 @@ UI = "ui"
 UI_LIBRARIES = frozenset(["rich"])
 UI_LAYOUT = ("ui/_layout.py", "ui/summary.py", "ui/conversation.py")
 """The ui modules that import Rich when they are imported."""
+INGESTION = "ingestion"
+INGESTION_DEPENDENCIES = frozenset(
+    [f"{PACKAGE}.normalization.identity", f"{PACKAGE}.scenario.declarations"]
+)
+"""The modules outside `ingestion` that it may import, besides their enclosing packages."""
 
 
 def _third_party(path: Path) -> list[str]:
@@ -380,3 +391,67 @@ def test_importing_everything_but_the_agent_adapter_and_ui_layout_loads_no_optio
     )
     assert result.returncode == 0, result.stderr
     assert result.stdout.strip() == ""
+
+
+def _ingestion_modules() -> list[Path]:
+    return sorted((SOURCE / INGESTION).rglob("*.py"))
+
+
+def test_registration_imports_only_identity_and_source_declarations() -> None:
+    allowed = INGESTION_DEPENDENCIES | {name.rpartition(".")[0] for name in INGESTION_DEPENDENCIES}
+    found = sorted(
+        f"{_module_name(path)} imports {imported}"
+        for path in _ingestion_modules()
+        for imported in _imports(_module_name(path), path)
+        if not imported.startswith(f"{PACKAGE}.{INGESTION}") and imported not in allowed
+    )
+    assert not found, "\n".join(found)
+    assert not [f"{path.name}: {n}" for path in _ingestion_modules() for n in _third_party(path)]
+
+
+def test_registration_reaches_no_higher_layer_and_no_network_library() -> None:
+    start = {_module_name(path) for path in _ingestion_modules()}
+    reached = _reachable(start)
+    higher = sorted(module for module in reached if module.split(".")[1] in HIGHER_LAYERS)
+    assert not higher, "\n".join(_chain(reached, module) for module in higher)
+    found = []
+    for module in sorted(reached):
+        path = _module_path(module)
+        assert path is not None, module
+        for node in ast.walk(ast.parse(path.read_text("utf-8"), filename=str(path))):
+            if isinstance(node, ast.Import):
+                names = [alias.name for alias in node.names]
+            elif isinstance(node, ast.ImportFrom) and not node.level and node.module:
+                names = [node.module]
+            else:
+                continue
+            found += [f"{module}: {n}" for n in names if n.split(".")[0] in NETWORK_MODULES]
+    assert not found, "\n".join(found)
+
+
+def test_importing_registration_loads_no_socket() -> None:
+    modules = [_module_name(path) for path in _ingestion_modules()]
+    assert f"{PACKAGE}.{INGESTION}.memory" in modules
+    script = "\n".join(
+        [
+            "import importlib, sys",
+            *(f"importlib.import_module({name!r})" for name in modules),
+            "print('\\n'.join(sorted(m for m in sys.modules if m in ('socket', 'ssl'))))",
+        ]
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", script], capture_output=True, text=True, check=False
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == ""
+
+
+def test_nothing_else_in_the_package_imports_registration() -> None:
+    importers = sorted(
+        f"{module} imports {imported}"
+        for path in SOURCE.rglob("*.py")
+        if (module := _module_name(path)).split(".")[1:2] != [INGESTION]
+        for imported in _imports(module, path)
+        if imported.split(".")[1:2] == [INGESTION]
+    )
+    assert not importers, "\n".join(importers)

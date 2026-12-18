@@ -72,14 +72,14 @@ The analyst answers questions about one scenario or published run. `docs/analyst
 
 ## 4. The AWS Architecture
 
-Every component in this table is described in the architecture and none is implemented. The right-hand column names the existing code each one is intended to reuse, so the gap between design and code is visible in both directions.
+Every component in this table is described in the architecture and none is implemented on AWS. The raw object registration logic alone exists as code, tested offline against in-memory stand-ins. The right-hand column names the existing code each one is intended to reuse, so the gap between design and code is visible in both directions.
 
 | Layer | Component | Status | Existing code it would reuse |
 | --- | --- | --- | --- |
 | Ingestion | S3 raw evidence buckets, with versioning and retention | Planned, not implemented | None. The run manifest's input digests are the local stand-in for raw-object identity. |
 | Ingestion | Bedrock model invocation logging and CUR 2.0 data export delivery | Planned, not implemented | The Bedrock and CUR parsers, once their profiles are verified. |
 | Ingestion | LiteLLM with OpenTelemetry, Kinesis and Firehose | Planned, not implemented | The LiteLLM parser, once its profile is verified. |
-| Ingestion | EventBridge rules and a Lambda function registering raw objects in DynamoDB | Planned, not implemented | None. The registration record, identity, states, route configuration and event contract are specified in `docs/raw-object-registration.md`. |
+| Ingestion | EventBridge rules and a Lambda function registering raw objects in DynamoDB | Planned, not implemented | The registration logic in `ingestion/`, specified in `docs/raw-object-registration.md`: event contract, routes, identity, bounded hashing, conflicts and holds, controlled repair, digest completion and the claim condition. It is tested offline in `tests/ingestion/` against in-memory stand-ins for S3 and DynamoDB, and has no AWS adapter, handler or infrastructure. |
 | Ingestion | Completeness established from source evidence, batch selection and leases | Planned, not implemented | The completeness rule for relevant rejections, in the runner. Locally, completeness is declared in the manifest. |
 | Ingestion | Pull adapters for providers without native delivery | Planned, not implemented | None. |
 | Normalization | Glue jobs normalizing usage and billing into Iceberg tables | Planned, not implemented | Parsers, identities and deduplication. |
@@ -126,6 +126,6 @@ Verifying a profile means comparing it with real or officially documented record
 
 **The analyst.** No real model has been run against it, so nothing is known about how a real model chooses tools, how often its answers pass the checks, or what a conversation costs. The Bedrock adapter is tested only with stubbed responses. The model's prose is checked for its form only. Stored conversations need POSIX file locks and have been tested on Linux and macOS only, and a session database from another format is refused rather than migrated. `docs/analyst.md` section 9 lists the analyst's limits.
 
-**Type checking.** The code carries type annotations and a `py.typed` marker, but no type checker runs in CI.
+**Type checking.** The code carries type annotations and a `py.typed` marker. CI type checks only the registration package, `ingestion/`, with mypy in strict mode; no type checker runs on the rest of the code.
 
 **Not claimed.** This repository makes no claim of compatibility with real AWS or LiteLLM exports, of production readiness, of performance at scale, of any measured cost savings, or of the quality of answers a real model would give.
