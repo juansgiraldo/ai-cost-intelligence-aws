@@ -1,4 +1,4 @@
-.PHONY: install install-agent install-bedrock check format test test-agent test-bedrock demo
+.PHONY: install install-agent install-bedrock check typecheck format test test-agent test-bedrock demo
 
 install:
 	python -m pip install -c constraints/dev.txt -e ".[dev]"
@@ -12,6 +12,9 @@ install-bedrock:
 check:
 	python -m ruff check .
 	python -m ruff format --check .
+
+typecheck:
+	python -m mypy -p ai_cost_intelligence.ingestion
 
 format:
 	python -m ruff format .

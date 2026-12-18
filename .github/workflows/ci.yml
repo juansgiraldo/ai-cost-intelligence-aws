@@ -40,6 +40,9 @@ jobs:
             - name: Check lint and formatting
               run: make check
 
+            - name: Type check the registration package strictly
+              run: make typecheck
+
             - name: Run tests
               run: make test
 
