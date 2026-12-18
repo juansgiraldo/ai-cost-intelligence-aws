@@ -14,7 +14,7 @@ claimed by batch processing.
 import json
 import re
 from dataclasses import dataclass, replace
-from datetime import date
+from datetime import date, datetime
 from hashlib import sha256
 
 from ai_cost_intelligence.scenario.declarations import (
@@ -68,8 +68,13 @@ _BEDROCK_FILE = re.compile(
     r"(?P<hour>[0-9]{2})/[^/]+\.json\.gz"
 )
 _PERIOD = r"BILLING_PERIOD=(?P<period>[0-9]{4}-(?:0[1-9]|1[0-2]))"
-_CUR_EXECUTION_DATA = re.compile(rf"data/{_PERIOD}/(?P<execution>[^/]+)/[^/]+")
-_CUR_EXECUTION_MANIFEST = re.compile(rf"metadata/{_PERIOD}/(?P<execution>[^/]+)/(?P<file>[^/]+)")
+_EXECUTION = r"(?P<execution>(?P<timestamp>[0-9]{8}T[0-9]{6}Z)-[^/]+)"
+"""`{timestamp}-{execution-id}`. AWS documents the folder as the time the export ran and the
+execution's unique id, without a format for either; the timestamp is recognized in the form
+the delivered CUR profile already reads, and the id is any non-empty folder-name remainder."""
+_EXECUTION_TIMESTAMP = "%Y%m%dT%H%M%SZ"
+_CUR_EXECUTION_DATA = re.compile(rf"data/{_PERIOD}/{_EXECUTION}/[^/]+")
+_CUR_EXECUTION_MANIFEST = re.compile(rf"metadata/{_PERIOD}/{_EXECUTION}/(?P<file>[^/]+)")
 _CUR_LATEST_MANIFEST = re.compile(rf"metadata/{_PERIOD}/(?P<file>[^/]+)")
 _CUR_OVERWRITE_DATA = re.compile(rf"data/{_PERIOD}/[^/]+")
 
@@ -285,9 +290,9 @@ def _classify_cur(route: Route, relative: str) -> Classification:
         return _classified(route, role, route.account, CONFIGURED, batch, reason)
 
     manifests = {f"{route.export_name}-Manifest.json", "Manifest.json"}
-    if match := _CUR_EXECUTION_DATA.fullmatch(relative):
+    if match := _execution(_CUR_EXECUTION_DATA, relative):
         return classified(DATA_FILE, _cur_batch(route, match), None)
-    if match := _CUR_EXECUTION_MANIFEST.fullmatch(relative):
+    if match := _execution(_CUR_EXECUTION_MANIFEST, relative):
         if match.group("file") in manifests:
             return classified(EXECUTION_MANIFEST, _cur_batch(route, match), None)
     elif match := _CUR_LATEST_MANIFEST.fullmatch(relative):
@@ -296,6 +301,18 @@ def _classify_cur(route: Route, relative: str) -> Classification:
     elif _CUR_OVERWRITE_DATA.fullmatch(relative):
         return classified(DATA_FILE, None, OVERWRITE_MODE_UNSUPPORTED)
     return classified(UNRECOGNIZED_OBJECT, None, LAYOUT_NOT_RECOGNIZED)
+
+
+def _execution(pattern: re.Pattern[str], relative: str) -> re.Match[str] | None:
+    """A match of an execution folder whose timestamp is a real UTC date and time."""
+    match = pattern.fullmatch(relative)
+    if match is None:
+        return None
+    try:
+        datetime.strptime(match.group("timestamp"), _EXECUTION_TIMESTAMP)
+    except ValueError:
+        return None
+    return match
 
 
 def _cur_batch(route: Route, match: re.Match[str]) -> str:

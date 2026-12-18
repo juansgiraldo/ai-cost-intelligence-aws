@@ -249,3 +249,61 @@ def test_a_key_under_no_route_has_nothing_classified() -> None:
     found = load_routes(routes_document()).classify(EVIDENCE_BUCKET, "example-key")
     assert found.route_id is found.object_role is found.scope_value is found.batch_key is None
     assert found.route_reason == found.scope_reason == found.batch_reason == "no_route"
+
+
+EXECUTION_FOLDERS = [
+    "20261102T000000Z-6f1c2a10-0000-4000-8000-000000000001",
+    "20261103T101500Z-4f1c2a",
+    "20261231T235959Z-e",
+]
+"""`{timestamp}-{execution-id}`: the first as the delivered CUR example scenario names it."""
+
+MALFORMED_EXECUTION_FOLDERS = [
+    "tmp",
+    "latest",
+    "20261103T101500Z",
+    "20261103T101500Z-",
+    "-4f1c2a",
+    "20261303T101500Z-4f1c2a",
+    "20261131T101500Z-4f1c2a",
+    "20261103T241500Z-4f1c2a",
+    "20261103T106000Z-4f1c2a",
+    "20261103T101500-4f1c2a",
+    "20261103101500Z-4f1c2a",
+    "2026-11-03T10:15:00Z-4f1c2a",
+    "x20261103T101500Z-4f1c2a",
+]
+
+
+def _execution_keys(folder: str) -> list[str]:
+    period = "BILLING_PERIOD=2026-11"
+    return [
+        f"{CUR}data/{period}/{folder}/ai-cost-export-00001.csv.gz",
+        f"{CUR}metadata/{period}/{folder}/ai-cost-export-Manifest.json",
+        f"{CUR}metadata/{period}/{folder}/Manifest.json",
+    ]
+
+
+@pytest.mark.parametrize("folder", EXECUTION_FOLDERS)
+def test_an_execution_folder_of_a_timestamp_and_an_execution_id_forms_a_batch(folder: str) -> None:
+    routes = load_routes(routes_document())
+    batch = f"cur-bedrock/ai-cost-export/BILLING_PERIOD=2026-11/{folder}"
+    roles = [routes.classify(CUR_BUCKET, key) for key in _execution_keys(folder)]
+    assert [found.object_role for found in roles] == [
+        "data_file",
+        "execution_manifest",
+        "execution_manifest",
+    ]
+    assert {(found.batch_key, found.batch_reason) for found in roles} == {(batch, None)}
+
+
+@pytest.mark.parametrize("folder", MALFORMED_EXECUTION_FOLDERS)
+def test_a_malformed_execution_folder_is_an_unrecognized_object_without_a_batch(
+    folder: str,
+) -> None:
+    routes = load_routes(routes_document())
+    for key in _execution_keys(folder):
+        found = routes.classify(CUR_BUCKET, key)
+        assert found.object_role == "unrecognized_object", key
+        assert (found.batch_key, found.batch_reason) == (None, "layout_not_recognized")
+        assert (found.scope_kind, found.scope_value) == ("payer_account", PAYER)
