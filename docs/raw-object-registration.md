@@ -2,7 +2,7 @@
 
 This document specifies how an evidence file delivered to Amazon S3 is registered: one record per object version, written to a DynamoDB table when S3 reports that the object was created. It defines the registration record, object identity, the processing states a registration starts in, the route configuration that classifies each object, how repeated and contradictory notifications are handled, the controlled operations that may complete a registration later, the checksum fields, and the contract for the S3 event that triggers registration.
 
-**Status: specification only.** No code in this repository performs registration, no AWS resource exists for it, and nothing described here has run on AWS. `docs/implementation-status.md` lists it as planned. Statements about AWS behaviour rest on AWS documentation, cited under [Sources](#10-sources) and retrieved on 17 December 2026, and section 9 lists what remains unverified.
+**Status: logic implemented offline.** The registration logic is in `src/ai_cost_intelligence/ingestion/` and is tested offline against in-memory stand-ins for S3 and DynamoDB. No AWS adapter, handler or AWS resource exists for it, and nothing described here has run on AWS. `docs/implementation-status.md` records what exists. Statements about AWS behaviour rest on AWS documentation, cited under [Sources](#10-sources) and retrieved on 17 December 2026, and section 9 lists what remains unverified.
 
 ## Contents
 
