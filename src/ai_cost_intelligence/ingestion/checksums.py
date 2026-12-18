@@ -147,9 +147,12 @@ def hash_version(
 ) -> Digest | Deferred:
     """Hash the stored bytes of one version, or defer.
 
-    A version larger than `max_bytes` is deferred before any byte is read. Before each chunk
-    the remaining time is checked against the margin, and when it is reached hashing stops
-    and is deferred, discarding the hash state. The digest is accepted only when the bytes
+    A version larger than `max_bytes` is deferred before any byte is read. The remaining time
+    is checked against the margin before the stream is opened and again before every chunk,
+    the first included, because opening the stream can itself use up the margin; when the
+    margin is reached hashing stops and is deferred, discarding the hash state. The check is
+    cooperative: it cannot interrupt a read already blocked inside the stream, so the reader's
+    own timeouts and the invocation's time limit must leave room for one chunk. The digest is accepted only when the bytes
     read are exactly `size`; anything else raises `IncompleteRead`. Without `max_bytes` and
     `remaining_seconds`, as when a deferred digest is completed, the version is always hashed whole.
     """
@@ -162,16 +165,10 @@ def hash_version(
     digest = StreamDigest(checksum)
     stream = open_stream()
     read = 0
-    first = True
     try:
         while True:
-            if (
-                not first
-                and remaining_seconds is not None
-                and remaining_seconds() <= margin_seconds
-            ):
+            if remaining_seconds is not None and remaining_seconds() <= margin_seconds:
                 return Deferred(TIME_BUDGET_EXHAUSTED)
-            first = False
             chunk = next(stream, None)
             if chunk is None:
                 break

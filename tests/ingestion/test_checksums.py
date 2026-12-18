@@ -341,3 +341,71 @@ def test_reads_use_only_the_stored_location() -> None:
     world.reader.head = head  # type: ignore[method-assign]
     world.register(world.event(location))
     assert requested == [location]
+
+
+class _Budget:
+    """A time budget a test sets directly."""
+
+    def __init__(self, remaining: float) -> None:
+        self.remaining = remaining
+
+    def remaining_seconds(self) -> float:
+        return self.remaining
+
+
+class _Stream:
+    """A stream that counts the chunks read from it and whether it was closed."""
+
+    def __init__(self, chunks: list[bytes]) -> None:
+        self._chunks = chunks
+        self.reads = 0
+        self.closed = False
+
+    def __iter__(self) -> "_Stream":
+        return self
+
+    def __next__(self) -> bytes:
+        self.reads += 1
+        if not self._chunks:
+            raise StopIteration
+        return self._chunks.pop(0)
+
+    def close(self) -> None:
+        self.closed = True
+
+
+def test_opening_the_stream_can_use_up_the_margin_before_the_first_chunk() -> None:
+    budget = _Budget(120.0)
+    stream = _Stream([DATA])
+
+    def open_stream() -> _Stream:
+        budget.remaining = 60.0
+        return stream
+
+    result = hash_version(
+        open_stream,
+        size=len(DATA),
+        checksum=None,
+        max_bytes=None,
+        remaining_seconds=budget.remaining_seconds,
+        margin_seconds=60.0,
+    )
+    assert result == Deferred("time_budget_exhausted")
+    assert stream.reads == 0 and stream.closed
+
+
+def test_a_registration_whose_stream_opening_uses_up_the_margin_reads_no_chunk() -> None:
+    world = World()
+    location = world.store(BEDROCK_KEY, DATA)
+    budget = _Budget(120.0)
+    opened = world.reader.stream
+
+    def stream(where: ObjectLocation, owner: str, chunk_size: int) -> Iterator[bytes]:
+        budget.remaining = 30.0
+        return opened(where, owner, chunk_size)
+
+    world.reader.stream = stream  # type: ignore[method-assign]
+    world.register(world.event(location), budget=budget)
+    item = world.item(location)
+    assert (item["digest_state"], item["digest_reason"]) == ("deferred", "time_budget_exhausted")
+    assert world.reader.streams == 1 and world.reader.chunks_read == 0
