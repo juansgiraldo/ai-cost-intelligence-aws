@@ -55,6 +55,8 @@ CUR_DATA_KEY = (
     "ai-cost-export-00001.csv.gz"
 )
 GATEWAY_KEY = "gateway/2026/11/03/payload-0001.json"
+LIFECYCLE_FIELDS = ("duplicate_notifications", "last_notified_at")
+"""The attributes a duplicate notification updates."""
 
 ROUTES: dict[str, Any] = {
     "schema": "registration-routes/v1",
@@ -279,3 +281,44 @@ class World:
 
 def without(item: Item, *names: str) -> Item:
     return {name: value for name, value in item.items() if name not in names}
+
+
+def unreadable_registration(
+    world: World,
+    data: bytes,
+    *,
+    checksum: S3Checksum | None = None,
+    **event: Any,
+) -> tuple[ObjectLocation, str, StoredObject]:
+    """Register a version that S3 reports missing, returning its bytes kept aside so a test
+    can make it readable again by putting them back in `world.reader.objects`."""
+    location = world.store(BEDROCK_KEY, data, checksum=checksum)
+    notification = world.event(location, **event)
+    hidden = world.reader.objects.pop(location)
+    world.register(notification)
+    item = world.item(location)
+    assert item["processing_state"] == "unreadable"
+    return location, str(item["object_id"]), hidden
+
+
+def deferred_registration(
+    world: World, data: bytes, *, checksum: S3Checksum | None = None
+) -> tuple[ObjectLocation, str]:
+    """Register a version whose time budget runs out before its digest is computed."""
+    location = world.store(BEDROCK_KEY, data, checksum=checksum)
+    world.register(world.event(location), budget=FixedBudget(remaining=0.0))
+    item = world.item(location)
+    assert item["processing_state"] == "registered" and item["digest_state"] == "deferred"
+    return location, str(item["object_id"])
+
+
+def fill_conflicts(world: World, object_id: str) -> None:
+    """Fill the conflict map with ten unrelated entries, leaving the hold as it is."""
+    for n in range(10):
+        world.memory.update(
+            object_id,
+            Update(
+                entries=(("conflicts", f"{n:064x}", {"fields": "other"}),),
+                add=(("conflict_count", 1),),
+            ),
+        )

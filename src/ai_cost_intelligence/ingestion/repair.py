@@ -7,9 +7,18 @@ identity fields or `discovered_at`, and both read only the stored bucket, key an
 Repair re-checks an `unreadable` registration. S3 reads are strongly consistent, so it
 normally fails again and changes nothing; it cannot change which object a registration
 describes, and it does not correct a key encoding. Digest completion hashes a registered
-version whose digest was deferred, without the registration bounds.
+version whose digest was deferred, without the registration bounds, and records an S3
+checksum that `HeadObject` reports only now.
+
+An operation that loses its update to a concurrent one has still read the version, so what
+it found is kept: its contradictions with the item as it now stands, and any checksum
+mismatch it computed, are recorded through the conflict operation, which sets the hold and
+leaves everything the winner wrote as it is. The operation id prevents the same operation
+from applying twice; it does not discard what a concurrent run of it read differently. A
+retry of an operation that already applied returns at once, without reading the version.
 """
 
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
 
@@ -21,6 +30,7 @@ from ai_cost_intelligence.ingestion.records import (
     Absent,
     Agreement,
     Attribute,
+    Condition,
     Conflict,
     DigestState,
     EntryAbsent,
@@ -32,6 +42,7 @@ from ai_cost_intelligence.ingestion.records import (
     number,
     place_conflict,
     reason_field,
+    satisfied,
     text,
 )
 from ai_cost_intelligence.ingestion.registration import (
@@ -41,7 +52,7 @@ from ai_cost_intelligence.ingestion.registration import (
     classification_fields,
     read_fields,
     read_version,
-    record_conflict,
+    record_conflicts,
     state_of,
 )
 
@@ -91,6 +102,8 @@ class RepairOutcome(StrEnum):
 class RepairResult:
     outcome: RepairOutcome
     reason: str | None = None
+    conflicts: tuple[ConflictOutcome, ...] = ()
+    """What became of each conflict the operation recorded, in the order it found them."""
 
 
 def _load(
@@ -111,11 +124,45 @@ def _load(
     return item, ObjectLocation(bucket, key, version_id), owner
 
 
-def _record_all(
-    found: list[Conflict], object_id: str, services: Services
+def _applied(item: Item, operation_id: str) -> bool:
+    return operation_id in (mapping(item, "repairs") or {})
+
+
+def _record(
+    found: Sequence[Conflict], object_id: str, services: Services, current: Item | None = None
 ) -> tuple[ConflictOutcome, ...]:
     attempts = services.settings.update_attempts
-    return tuple(record_conflict(services.registry, object_id, c, attempts) for c in found)
+    return record_conflicts(services.registry, object_id, found, attempts, current)
+
+
+def _findings(
+    observed: Item, current: Item, found: Conflict | None, *, source: str, at: str
+) -> tuple[list[Conflict], bool]:
+    """The conflicts between what an operation observed and the item as it now stands, with
+    any checksum mismatch it computed, and whether any of them contradicts a stored fact."""
+    contradictions = [c.conflict(source=source, at=at) for c in compare_facts(observed, current)]
+    return [*contradictions, *([found] if found else [])], bool(contradictions)
+
+
+def _update(
+    services: Services,
+    object_id: str,
+    item: Item,
+    conditions: tuple[Condition, ...],
+    change: Callable[[Item], Update],
+) -> Item | None:
+    """Apply the update `change` builds for the item as it stands, while `conditions` hold.
+    A failure caused only by a concurrent change to the conflict map, which the update's
+    conflict placement depends on, is retried; any other returns the item it failed on."""
+    current = item
+    for _ in range(services.settings.update_attempts):
+        failed = services.registry.update(object_id, change(current))
+        if failed is None:
+            return None
+        if not all(satisfied(failed, condition) for condition in conditions):
+            return failed
+        current = failed
+    raise RuntimeError(f"could not update {object_id}")
 
 
 def repair_registration(
@@ -127,12 +174,13 @@ def repair_registration(
     The update requires the item to be still `unreadable`, at the `state_version` read, without
     a hold, and without this operation id. A contradiction records a conflict and the hold
     and leaves the state as it is. A checksum mismatch the repair finds is recorded by the
-    same update that applies it.
+    same update that applies it. A repair that loses to a concurrent change records what it
+    found against the item as it now stands.
     """
     if not reason:
         raise RepairRefused("missing_reason")
     item, location, owner = _load(object_id, operation_id, services)
-    if operation_id in (mapping(item, "repairs") or {}):
+    if _applied(item, operation_id):
         return RepairResult(RepairOutcome.ALREADY_APPLIED)
     if text(item, "processing_state") != State.UNREADABLE:
         raise RepairRefused("not_unreadable")
@@ -148,11 +196,11 @@ def repair_registration(
     observed, found = read_fields(observation, source="repair", at=now)
     classification = services.routes.classify(location.bucket, location.key)
     observed.update(classification_fields(classification))
-    contradictions = compare_facts(observed, item)
-    if contradictions:
-        conflicts = [c.conflict(source="repair", at=now) for c in contradictions]
-        _record_all([*conflicts, *([found] if found else [])], object_id, services)
-        return RepairResult(RepairOutcome.CONTRADICTION)
+    findings, contradicted = _findings(observed, item, found, source="repair", at=now)
+    if contradicted:
+        return RepairResult(
+            RepairOutcome.CONTRADICTION, conflicts=_record(findings, object_id, services)
+        )
 
     state, state_reason = state_of(classification, observation)
     observed["processing_state"] = state.value
@@ -165,25 +213,37 @@ def repair_registration(
         "previous_state_reason": text(item, "state_reason") or "unknown",
         "handler_version": services.settings.handler_version,
     }
-    conditions = (
+    conditions: tuple[Condition, ...] = (
         Equals("processing_state", State.UNREADABLE.value),
         Equals("state_version", seen),
         Equals("review_hold", False),
         EntryAbsent("repairs", operation_id),
     )
-    change = _rewrite(item, observed, conditions, operation_id, record, found)
-    failed = services.registry.update(object_id, change)
+    failed = _update(
+        services,
+        object_id,
+        item,
+        conditions,
+        lambda current: _rewrite(current, observed, conditions, operation_id, record, found),
+    )
     if failed is None:
         return RepairResult(RepairOutcome.REPAIRED)
-    if operation_id in (mapping(failed, "repairs") or {}):
-        return RepairResult(RepairOutcome.ALREADY_APPLIED)
-    return RepairResult(RepairOutcome.NOT_APPLIED, _why_not(failed, seen))
+
+    findings, contradicted = _findings(observed, failed, found, source="repair", at=now)
+    recorded = _record(findings, object_id, services, failed)
+    if contradicted:
+        return RepairResult(
+            RepairOutcome.CONTRADICTION, _why_not(failed, seen, operation_id), recorded
+        )
+    if _applied(failed, operation_id):
+        return RepairResult(RepairOutcome.ALREADY_APPLIED, conflicts=recorded)
+    return RepairResult(RepairOutcome.NOT_APPLIED, _why_not(failed, seen, operation_id), recorded)
 
 
 def _rewrite(
     item: Item,
     observed: Item,
-    conditions: tuple[Equals | EntryAbsent, ...],
+    conditions: tuple[Condition, ...],
     operation_id: str,
     record: dict[str, Attribute],
     found: Conflict | None,
@@ -201,14 +261,14 @@ def _rewrite(
     )
 
 
-def _why_not(item: Item, seen: int) -> str:
+def _why_not(item: Item, seen: int, operation_id: str) -> str:
+    if _applied(item, operation_id):
+        return "already_applied"
     if text(item, "processing_state") != State.UNREADABLE:
         return "not_unreadable"
     if number(item, "state_version") != seen:
         return "stale_state_version"
-    if item.get("review_hold") is True:
-        return "held"
-    return "conflicts_changed"
+    return "held"
 
 
 def complete_digest(object_id: str, operation_id: str, services: Services) -> RepairResult:
@@ -217,12 +277,16 @@ def complete_digest(object_id: str, operation_id: str, services: Services) -> Re
 
     One update writes the digest, its state and the checksum agreement, records the
     operation, and, when the checksums disagree, records the mismatch and sets the hold, so
-    the digest never becomes verified without its hold. It requires the digest to be still
-    deferred and absent, the operation id to be new and the conflict map to be as it was
-    read. It never changes the processing state or `state_version`.
+    the digest never becomes verified without its hold. When the registration recorded no S3
+    checksum and `HeadObject` now reports one, the same update records it, with provenance
+    `s3:HeadObject`, and the digest is compared with it. The update requires the digest to be
+    still deferred and absent, the checksum still absent when it records one, the operation
+    id to be new and the conflict map to be as it was read. It never changes the processing
+    state or `state_version`. A completion that loses to a concurrent one records what it
+    found against the item as it now stands.
     """
     item, location, owner = _load(object_id, operation_id, services)
-    if operation_id in (mapping(item, "repairs") or {}):
+    if _applied(item, operation_id):
         return RepairResult(RepairOutcome.ALREADY_APPLIED)
     if text(item, "processing_state") != State.REGISTERED:
         raise RepairRefused("not_registered_state")
@@ -238,13 +302,15 @@ def complete_digest(object_id: str, operation_id: str, services: Services) -> Re
     stated: Item = {"size": head.size, "s3_etag": head.etag}
     if head.checksum is not None:
         stated["s3_checksum"] = head.checksum.attribute()
-    contradictions = compare_facts(stated, item)
-    if contradictions:
-        found = [c.conflict(source="digest_completion", at=now) for c in contradictions]
-        _record_all(found, object_id, services)
-        return RepairResult(RepairOutcome.CONTRADICTION)
+    findings, contradicted = _findings(stated, item, None, source="digest_completion", at=now)
+    if contradicted:
+        return RepairResult(
+            RepairOutcome.CONTRADICTION, conflicts=_record(findings, object_id, services)
+        )
 
-    checksum = S3Checksum.from_attribute(item.get("s3_checksum"))
+    recorded_checksum = S3Checksum.from_attribute(item.get("s3_checksum"))
+    newly_reported = head.checksum if recorded_checksum is None else None
+    checksum = recorded_checksum or newly_reported
     digest = hash_version(
         lambda: services.reader.stream(location, owner, services.settings.chunk_size),
         size=head.size,
@@ -255,57 +321,55 @@ def complete_digest(object_id: str, operation_id: str, services: Services) -> Re
     )
     assert not isinstance(digest, Deferred)
     agreed = agreement(checksum, digest)
-    found_mismatch = None
+    found = None
     if agreed is Agreement.MISMATCH:
         assert checksum is not None and digest.computed_checksum is not None
-        found_mismatch = mismatch(
-            checksum, digest.computed_checksum, source="digest_completion", at=now
-        )
+        found = mismatch(checksum, digest.computed_checksum, source="digest_completion", at=now)
     record: dict[str, Attribute] = {
         "kind": "digest_completion",
         "at": now,
         "handler_version": services.settings.handler_version,
     }
+    conditions: tuple[Condition, ...] = (
+        Equals("digest_state", DigestState.DEFERRED.value),
+        Absent("content_sha256"),
+        EntryAbsent("repairs", operation_id),
+    )
+    changes: tuple[tuple[str, Attribute], ...] = (
+        ("content_sha256", digest.sha256),
+        ("digest_state", DigestState.VERIFIED.value),
+        ("s3_checksum_agreement", agreed.value),
+    )
+    removed: tuple[str, ...] = (
+        reason_field("content_sha256"),
+        "digest_reason",
+        reason_field("s3_checksum_agreement"),
+    )
+    if newly_reported is not None:
+        record["s3_checksum_recorded"] = True
+        conditions += (Absent("s3_checksum"),)
+        changes += (("s3_checksum", newly_reported.attribute()),)
+        removed += (reason_field("s3_checksum"),)
 
-    current = item
-    for _ in range(services.settings.update_attempts):
-        placement = place_conflict(found_mismatch, current) if found_mismatch else None
-        change = Update(
-            conditions=(
-                Equals("digest_state", DigestState.DEFERRED.value),
-                Absent("content_sha256"),
-                EntryAbsent("repairs", operation_id),
-                *(placement.conditions if placement else ()),
-            ),
-            set=(
-                ("content_sha256", digest.sha256),
-                ("digest_state", DigestState.VERIFIED.value),
-                ("s3_checksum_agreement", agreed.value),
-                *(placement.set if placement else ()),
-            ),
+    def completing(current: Item) -> Update:
+        placement = place_conflict(found, current) if found else None
+        return Update(
+            conditions=conditions + (placement.conditions if placement else ()),
+            set=changes + (placement.set if placement else ()),
             entries=(("repairs", operation_id, record), *(placement.entries if placement else ())),
-            remove=(
-                reason_field("content_sha256"),
-                "digest_reason",
-                reason_field("s3_checksum_agreement"),
-            ),
+            remove=removed,
             add=placement.add if placement else (),
         )
-        failed = services.registry.update(object_id, change)
-        if failed is None:
-            return RepairResult(RepairOutcome.COMPLETED)
-        if operation_id in (mapping(failed, "repairs") or {}):
-            return RepairResult(RepairOutcome.ALREADY_APPLIED)
-        stored = text(failed, "content_sha256")
-        if stored is not None or text(failed, "digest_state") != DigestState.DEFERRED:
-            if stored == digest.sha256:
-                return RepairResult(RepairOutcome.ALREADY_COMPLETED)
-            observed: Item = {"content_sha256": digest.sha256}
-            found = [
-                c.conflict(source="digest_completion", at=now)
-                for c in compare_facts(observed, failed)
-            ]
-            _record_all(found, object_id, services)
-            return RepairResult(RepairOutcome.CONTRADICTION)
-        current = failed
-    raise RuntimeError(f"could not complete the digest of {object_id}")
+
+    failed = _update(services, object_id, item, conditions, completing)
+    if failed is None:
+        return RepairResult(RepairOutcome.COMPLETED)
+
+    observed: Item = {**stated, "content_sha256": digest.sha256}
+    findings, contradicted = _findings(observed, failed, found, source="digest_completion", at=now)
+    recorded = _record(findings, object_id, services, failed)
+    if contradicted:
+        return RepairResult(RepairOutcome.CONTRADICTION, conflicts=recorded)
+    if _applied(failed, operation_id):
+        return RepairResult(RepairOutcome.ALREADY_APPLIED, conflicts=recorded)
+    return RepairResult(RepairOutcome.ALREADY_COMPLETED, conflicts=recorded)

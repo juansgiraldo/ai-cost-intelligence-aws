@@ -11,6 +11,7 @@ every condition in this package, where it is tested, and leaves a registry only 
 """
 
 import json
+from collections.abc import Sequence
 from dataclasses import dataclass
 from enum import StrEnum
 from hashlib import sha256
@@ -168,7 +169,8 @@ class Update:
     """A conditional change to one existing item.
 
     The item must exist and meet every condition; then every change is applied together.
-    `entries` sets an entry inside a map attribute, and `add` increments a number.
+    `entries` sets entries inside map attributes, and `add` increments a number. Each
+    attribute, and each entry of a map, is changed at most once.
     """
 
     conditions: tuple[Condition, ...] = ()
@@ -179,11 +181,17 @@ class Update:
 
     def __post_init__(self) -> None:
         touched = [name for name, _ in self.set] + list(self.remove)
-        touched += [name for name, _, _ in self.entries] + [name for name, _ in self.add]
-        frozen = sorted(set(touched) & set(WRITE_ONCE_FIELDS))
+        touched += [name for name, _ in self.add]
+        maps = {name for name, _, _ in self.entries}
+        frozen = sorted((set(touched) | maps) & set(WRITE_ONCE_FIELDS))
         if frozen:
             raise ValueError(f"an update may not change {', '.join(frozen)}")
-        if len(set(touched)) != len(touched):
+        paths = [(name, key) for name, key, _ in self.entries]
+        if (
+            len(set(touched)) != len(touched)
+            or len(set(paths)) != len(paths)
+            or maps & set(touched)
+        ):
             raise ValueError("an update changes each attribute at most once")
 
 
@@ -254,34 +262,61 @@ def conflict(
 
 @dataclass(frozen=True)
 class ConflictPlacement:
-    """How an update that carries a conflict must treat the conflict map it read."""
+    """How an update that carries conflicts must treat the conflict map it read, and where
+    each conflict ends up: added to the map, flagged by overflow, or already recorded."""
 
     conditions: tuple[Condition, ...]
     set: tuple[tuple[str, Attribute], ...]
     entries: tuple[tuple[str, str, Attribute], ...] = ()
     add: tuple[tuple[str, int], ...] = ()
+    recorded: tuple[str, ...] = ()
+    overflowed: tuple[str, ...] = ()
 
 
 def place_conflict(found: Conflict, current: Item) -> ConflictPlacement:
     """Record `found` in the map as `current` holds it: a new entry while there is room, the
-    overflow flag when the map is full, and the hold alone when it is already recorded.
+    overflow flag when the map is full, and the hold alone when it is already recorded."""
+    return place_conflicts((found,), current)
 
-    The conditions require the map to be as it was read, so a concurrent change makes the
-    update fail instead of exceeding the bound.
+
+def place_conflicts(found: Sequence[Conflict], current: Item) -> ConflictPlacement:
+    """Record every conflict in `found` in one update, against the map as `current` holds it.
+
+    New fingerprints become entries while the map has room, and those that do not fit set the
+    overflow flag; fingerprints already in the map are left as they are. Any conflict sets the
+    hold. The conditions require the map to be as it was read, as far as the placement depends
+    on it, so a concurrent change makes the update fail instead of exceeding the bound or
+    recording a fingerprint twice.
     """
-    hold: tuple[tuple[str, Attribute], ...] = (("review_hold", True),)
     entries = mapping(current, "conflicts") or {}
-    if found.fingerprint in entries:
-        return ConflictPlacement((EntryPresent("conflicts", found.fingerprint),), hold)
-    absent = EntryAbsent("conflicts", found.fingerprint)
-    if len(entries) >= MAX_CONFLICTS:
-        return ConflictPlacement(
-            (absent, SizeAtLeast("conflicts", MAX_CONFLICTS)),
-            (*hold, ("conflicts_overflow", True)),
-        )
+    ordered: list[Conflict] = []
+    for conflict in found:
+        if all(conflict.fingerprint != kept.fingerprint for kept in ordered):
+            ordered.append(conflict)
+    new = [conflict for conflict in ordered if conflict.fingerprint not in entries]
+    room = max(MAX_CONFLICTS - len(entries), 0)
+    added, overflowed = new[:room], new[room:]
+    conditions: list[Condition] = [
+        EntryPresent("conflicts", c.fingerprint) for c in ordered if c.fingerprint in entries
+    ]
+    conditions += [EntryAbsent("conflicts", conflict.fingerprint) for conflict in new]
+    if added and overflowed:
+        conditions += [
+            SizeAtLeast("conflicts", len(entries)),
+            SizeBelow("conflicts", len(entries) + 1),
+        ]
+    elif overflowed:
+        conditions.append(SizeAtLeast("conflicts", MAX_CONFLICTS))
+    elif added:
+        conditions.append(SizeBelow("conflicts", MAX_CONFLICTS - len(added) + 1))
+    changes: list[tuple[str, Attribute]] = [("review_hold", True)]
+    if overflowed:
+        changes.append(("conflicts_overflow", True))
     return ConflictPlacement(
-        (absent, SizeBelow("conflicts", MAX_CONFLICTS)),
-        hold,
-        entries=(("conflicts", found.fingerprint, found.record),),
-        add=(("conflict_count", 1),),
+        tuple(conditions),
+        tuple(changes),
+        entries=tuple(("conflicts", c.fingerprint, c.record) for c in added),
+        add=(("conflict_count", len(added)),) if added else (),
+        recorded=tuple(c.fingerprint for c in added),
+        overflowed=tuple(c.fingerprint for c in overflowed),
     )

@@ -9,6 +9,7 @@ from registration_support import (
     ROUTES,
     ResponseLost,
     World,
+    fill_conflicts,
     routes_document,
     without,
 )
@@ -16,8 +17,8 @@ from registration_support import (
 from ai_cost_intelligence.ingestion.claims import claim_conditions
 from ai_cost_intelligence.ingestion.memory import FixedBudget, StoredObject
 from ai_cost_intelligence.ingestion.protocols import ObjectLocation
-from ai_cost_intelligence.ingestion.records import IDENTITY_FIELDS, Update
-from ai_cost_intelligence.ingestion.registration import ConflictOutcome, Outcome
+from ai_cost_intelligence.ingestion.records import IDENTITY_FIELDS, Conflict, Update, conflict
+from ai_cost_intelligence.ingestion.registration import ConflictOutcome, Outcome, record_conflicts
 from ai_cost_intelligence.ingestion.routes import load_routes
 
 LIFECYCLE = ("duplicate_notifications", "last_notified_at")
@@ -201,3 +202,74 @@ def test_no_update_may_change_identity_or_discovery_time() -> None:
             Update(set=((name, "x"),))
         with pytest.raises(ValueError, match=name):
             Update(remove=(name,))
+
+
+def test_an_update_may_set_several_entries_of_one_map_but_each_only_once() -> None:
+    Update(entries=(("conflicts", "a", "x"), ("conflicts", "b", "y")))
+    with pytest.raises(ValueError, match="at most once"):
+        Update(entries=(("conflicts", "a", "x"), ("conflicts", "a", "y")))
+    with pytest.raises(ValueError, match="at most once"):
+        Update(entries=(("conflicts", "a", "x"),), set=(("conflicts", {}),))
+
+
+def _finding(n: int) -> Conflict:
+    return conflict(
+        source="test",
+        fields=("s3_etag",),
+        stored={"s3_etag": "a"},
+        observed={"s3_etag": f"{n:032x}"},
+        at="2026-11-03T10:30:00.000000Z",
+    )
+
+
+def test_several_conflicts_are_recorded_by_one_update() -> None:
+    world = World()
+    object_id = str(world.item(_registered(world))["object_id"])
+    writes = world.memory.writes
+    found = [_finding(1), _finding(2), _finding(1)]
+    outcomes = record_conflicts(world.registry, object_id, found, 5)
+    assert outcomes == (ConflictOutcome.RECORDED,) * 3
+    item = world.item(object_id)
+    assert world.memory.writes == writes + 1
+    assert item["conflict_count"] == 2 and len(item["conflicts"]) == 2  # type: ignore[arg-type]
+    assert item["review_hold"] is True
+
+    again = record_conflicts(world.registry, object_id, found, 5, item)
+    assert again == (ConflictOutcome.ALREADY_RECORDED,) * 3
+    assert world.memory.writes == writes + 1
+
+
+def test_conflicts_that_do_not_all_fit_fill_the_map_and_set_the_overflow_flag() -> None:
+    world = World()
+    object_id = str(world.item(_registered(world))["object_id"])
+    for n in range(8):
+        record_conflicts(world.registry, object_id, [_finding(100 + n)], 5)
+    found = [_finding(1), _finding(2), _finding(3), _finding(100)]
+    outcomes = record_conflicts(world.registry, object_id, found, 5)
+    assert outcomes == (
+        ConflictOutcome.RECORDED,
+        ConflictOutcome.RECORDED,
+        ConflictOutcome.OVERFLOWED,
+        ConflictOutcome.ALREADY_RECORDED,
+    )
+    item = world.item(object_id)
+    assert item["conflict_count"] == 10 and len(item["conflicts"]) == 10  # type: ignore[arg-type]
+    assert item["conflicts_overflow"] is True and item["review_hold"] is True
+    assert record_conflicts(world.registry, object_id, found, 5) == (
+        ConflictOutcome.ALREADY_RECORDED,
+        ConflictOutcome.ALREADY_RECORDED,
+        ConflictOutcome.OVERFLOWED,
+        ConflictOutcome.ALREADY_RECORDED,
+    )
+    assert world.item(object_id) == item
+
+
+def test_a_placement_from_a_stale_read_is_retried_against_the_map_as_it_stands() -> None:
+    world = World()
+    object_id = str(world.item(_registered(world))["object_id"])
+    stale = world.item(object_id)
+    fill_conflicts(world, object_id)
+    outcomes = record_conflicts(world.registry, object_id, [_finding(1), _finding(2)], 5, stale)
+    assert outcomes == (ConflictOutcome.OVERFLOWED, ConflictOutcome.OVERFLOWED)
+    item = world.item(object_id)
+    assert item["conflict_count"] == 10 and item["conflicts_overflow"] is True

@@ -11,7 +11,7 @@ retried notifications need no lock. Keeping the two steps apart lets tests inter
 concurrent registrations deterministically.
 """
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC
 from enum import StrEnum
@@ -51,8 +51,7 @@ from ai_cost_intelligence.ingestion.records import (
     Item,
     State,
     Update,
-    mapping,
-    place_conflict,
+    place_conflicts,
     put,
 )
 from ai_cost_intelligence.ingestion.routes import NO_ROUTE, Classification, RouteConfiguration
@@ -374,26 +373,50 @@ def reconcile(candidate: Candidate, existing: Item, services: Services) -> Resul
 def record_conflict(
     registry: Registry, object_id: str, found: Conflict, attempts: int
 ) -> ConflictOutcome:
-    """Record a conflict and set the hold, idempotently and within the map's bound.
+    """Record a conflict and set the hold, idempotently and within the map's bound."""
+    (outcome,) = record_conflicts(registry, object_id, (found,), attempts)
+    return outcome
 
-    The first attempt assumes the map has room. When its conditions fail, the item they
-    failed on shows why: the fingerprint is already recorded, and nothing more is written,
-    or the map is full, and the overflow flag and the hold are set instead. Both outcomes
-    leave the item unchanged when repeated.
+
+def record_conflicts(
+    registry: Registry,
+    object_id: str,
+    found: Sequence[Conflict],
+    attempts: int,
+    current: Item | None = None,
+) -> tuple[ConflictOutcome, ...]:
+    """Record conflicts and set the hold in one conditional update, idempotently and within
+    the map's bound, so that a lost response leaves either all of them recorded or none.
+
+    The first attempt places them in `current`, the item last read, or, without one, assumes
+    an empty map. When its conditions fail, the item they failed on shows why, and the next
+    attempt places them in it: fingerprints already recorded are left as they are, new ones
+    are added while there is room, and those that do not fit set the overflow flag and the
+    hold. When every fingerprint is already recorded nothing is written. Repeating the same
+    conflicts therefore leaves the item unchanged.
     """
-    current: Item = {"conflicts": {}}
+    if not found:
+        return ()
+    known: Item = current if current is not None else {"conflicts": {}}
     for _ in range(attempts):
-        if found.fingerprint in (mapping(current, "conflicts") or {}):
-            return ConflictOutcome.ALREADY_RECORDED
-        placement = place_conflict(found, current)
-        change = Update(
-            conditions=placement.conditions,
-            set=placement.set,
-            entries=placement.entries,
-            add=placement.add,
+        placement = place_conflicts(found, known)
+        if placement.recorded or placement.overflowed:
+            change = Update(
+                conditions=placement.conditions,
+                set=placement.set,
+                entries=placement.entries,
+                add=placement.add,
+            )
+            failed = registry.update(object_id, change)
+            if failed is not None:
+                known = failed
+                continue
+        return tuple(
+            ConflictOutcome.RECORDED
+            if conflict.fingerprint in placement.recorded
+            else ConflictOutcome.OVERFLOWED
+            if conflict.fingerprint in placement.overflowed
+            else ConflictOutcome.ALREADY_RECORDED
+            for conflict in found
         )
-        failed = registry.update(object_id, change)
-        if failed is None:
-            return ConflictOutcome.RECORDED if placement.entries else ConflictOutcome.OVERFLOWED
-        current = failed
-    raise RuntimeError(f"could not record conflict {found.fingerprint} after {attempts} attempts")
+    raise RuntimeError(f"could not record {len(found)} conflicts after {attempts} attempts")
