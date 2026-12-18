@@ -21,15 +21,19 @@ DATA = b"claimable bytes"
 def _claim(world: World, object_id: str, seen: int) -> bool:
     change = Update(
         conditions=claim_conditions(seen),
-        set=(("processing_state", "processing"),),
+        set=(("processing_state", CLAIMED),),
         add=(("state_version", 1),),
     )
     return world.memory.update(object_id, change) is None
 
 
+CLAIMED = "processing"
+"""The state a claim moves a registration to, in these tests."""
+
+
 def _commit(world: World, object_id: str, claimed: int) -> bool:
     change = Update(
-        conditions=commit_conditions(claimed),
+        conditions=commit_conditions(claimed, CLAIMED),
         set=(("processing_state", "processed"),),
         add=(("state_version", 1),),
     )
@@ -79,6 +83,10 @@ def test_a_deferred_digest_cannot_be_claimed() -> None:
     [
         (CUR_BUCKET, "cur/ai-cost-export/metadata/notes.json"),
         ("amzn-s3-demo-bucket1", "bedrock/AWSLogs/111122223333/BedrockModelInvocationLogs/x.txt"),
+        (
+            CUR_BUCKET,
+            "cur/ai-cost-export/data/BILLING_PERIOD=2026-11/tmp/ai-cost-export-00001.csv.gz",
+        ),
     ],
 )
 def test_an_unrecognized_object_is_registered_but_never_claimable(bucket: str, key: str) -> None:
@@ -119,3 +127,19 @@ def test_a_hold_set_between_claim_and_commit_stops_the_commit() -> None:
     item = world.item(object_id)
     assert item["processing_state"] == "processing" and item["state_version"] == 1
     assert not _commit(world, object_id, claimed=1)
+
+
+def test_a_registration_cannot_be_committed_without_being_claimed() -> None:
+    """The commit requires the claimed state, so supplying the current `state_version` of a
+    `registered` item does not move it straight to the committed state."""
+    world = World()
+    object_id = _registered(world)
+    assert not _commit(world, object_id, claimed=0)
+    item = world.item(object_id)
+    assert (item["processing_state"], item["state_version"]) == ("registered", 0)
+
+
+@pytest.mark.parametrize("state", ["registered", "unrouted", "unreadable", ""])
+def test_an_initial_state_is_never_a_claimed_state(state: str) -> None:
+    with pytest.raises(ValueError, match="claimed state"):
+        commit_conditions(0, state)
