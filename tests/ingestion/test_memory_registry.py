@@ -73,6 +73,15 @@ def test_an_item_dynamodb_would_refuse_is_refused(attributes: dict) -> None:
         MemoryRegistry().put_new({"object_id": "obj", **attributes})
 
 
+@pytest.mark.parametrize("attributes", [{"note": ""}, {"conflicts": {"entry": ""}}])
+def test_an_empty_string_is_refused_by_registration_s_own_rule(attributes: dict) -> None:
+    """DynamoDB accepts an empty string in any attribute but a key. Registration never
+    stores one, because an absent value is omitted with its reason, so the in-memory
+    registry refuses it, more strictly than DynamoDB."""
+    with pytest.raises(ValueError, match="empty string"):
+        MemoryRegistry().put_new({"object_id": "obj", **attributes})
+
+
 def test_the_largest_number_dynamodb_keeps_is_accepted() -> None:
     check_attributes({"object_id": "obj", "count": 10**38 - 1, "low": -(10**38 - 1)})
 

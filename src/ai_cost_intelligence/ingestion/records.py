@@ -3,9 +3,11 @@
 A registration is one item per object version. Its attributes are strings, whole numbers,
 booleans and maps of the same, which is all a registry item holds. A value that is unknown
 or does not apply is left out, and a companion `<field>_reason` attribute names why; no
-attribute is ever null or an empty string. Names and map keys are never empty, strings are
-valid Unicode, and whole numbers have at most 38 digits, which is what DynamoDB stores, so
-an item or update the in-memory registry accepts is one DynamoDB accepts too.
+attribute is ever null or an empty string. Refusing empty strings is this package's own
+rule, stricter than DynamoDB, which accepts one in any attribute but a key. Names and map
+keys are never empty, strings are valid Unicode, and whole numbers have at most 38 digits,
+as DynamoDB requires, so an item or update the in-memory registry accepts is one DynamoDB
+accepts too.
 
 Every change after the registration write is an `Update`: the conditions it requires and the
 changes it makes to one item, applied atomically or not at all. Describing them as data keeps
@@ -93,8 +95,9 @@ def mapping(item: Item, name: str) -> dict[str, Attribute] | None:
 
 
 def check_attributes(item: Item) -> None:
-    """Refuse an item holding a value a registry item cannot hold: an empty name, map key or
-    string, a string that is not valid Unicode, a number beyond 38 digits, or another type."""
+    """Refuse an item holding a value a registry item cannot hold: an empty name or map key,
+    a string that is not valid Unicode, a number beyond 38 digits, or another type, as
+    DynamoDB refuses them, and an empty string, by this package's own stricter rule."""
     for name, value in item.items():
         check_attribute(name, value)
 

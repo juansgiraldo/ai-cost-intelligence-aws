@@ -4,7 +4,9 @@ They implement the protocols in `ingestion.protocols` with the same semantics re
 relies on: a conditional put that returns the existing item, and single-item updates applied
 atomically, all conditions together, or not at all. The registry refuses any attribute that
 is an empty string or of a type an item cannot hold, and any update that touches an identity
-field or `discovered_at`, so tests catch a registration that would break either rule. It
+field or `discovered_at`, so tests catch a registration that would break either rule. The
+empty-string rule is registration's own: DynamoDB accepts an empty string outside a key,
+but registration always omits an absent value and gives its reason. It
 refuses what DynamoDB refuses too: an entry set in an attribute that is not a map, and a
 number added to an attribute that is not a number. Items are copied map by map on the way
 in and out, so no two attributes ever share a map, as in a store that serializes them.
