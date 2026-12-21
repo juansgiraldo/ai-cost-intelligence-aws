@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Protocol
 
-from ai_cost_intelligence.ingestion.checksums import S3Checksum
+from ai_cost_intelligence.ingestion.checksums import NOT_REPORTED, S3Checksum, UnrecordedChecksum
 from ai_cost_intelligence.ingestion.records import Item, Update
 
 
@@ -27,12 +27,28 @@ class ObjectLocation:
 @dataclass(frozen=True)
 class HeadFacts:
     """What S3 reports about a version. The ETag is given without the quotes S3 puts around
-    it, so it compares with the event's; `last_modified` is ISO-8601 UTC."""
+    it, so it compares with the event's; `last_modified` is ISO-8601 UTC.
+
+    `checksum` is the version's checksum when S3 reports exactly one, complete and known.
+    Otherwise `unrecorded` holds whatever checksum metadata S3 did report, and both are None
+    when it reported none."""
 
     size: int
     etag: str
     last_modified: str
     checksum: S3Checksum | None
+    unrecorded: UnrecordedChecksum | None = None
+
+    def __post_init__(self) -> None:
+        if self.checksum is not None and self.unrecorded is not None:
+            raise ValueError("a checksum is either recorded or unrecorded, never both")
+
+    @property
+    def checksum_reason(self) -> str | None:
+        """Why no checksum is recorded, or None when one is."""
+        if self.checksum is not None:
+            return None
+        return self.unrecorded.reason if self.unrecorded is not None else NOT_REPORTED
 
 
 class VersionNotFound(Exception):

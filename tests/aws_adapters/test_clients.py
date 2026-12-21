@@ -19,6 +19,7 @@ from ai_cost_intelligence.ingestion.protocols import ReadUnavailable
 from ai_cost_intelligence.ingestion.registration import Outcome, Services, Settings, register
 from ai_cost_intelligence.ingestion.routes import load_routes
 from ai_cost_intelligence.storage import clients
+from ai_cost_intelligence.storage.attributes import item_from_wire
 
 SAMPLES = Path(__file__).parents[1] / "fixtures" / "source-samples" / "s3-eventbridge"
 
@@ -192,3 +193,66 @@ def test_bytes_from_an_unconfirmed_version_never_reach_the_registry(answered) ->
     _, body = s3.bodies
     assert body.closed and body.unread
     assert dynamodb.sent == []
+
+
+def _register_with_head(**head_headers: str) -> dict:
+    """Register through both real clients, `HeadObject` answering with `head_headers` too,
+    and return the item the registration write sent, as plain values."""
+    event = _event()
+    version = event["detail"]["object"]["version-id"]
+    services, _, dynamodb = _wired(
+        _head_answer(version, **head_headers),
+        s3_ok({"content-length": str(len(DATA)), "x-amz-version-id": version}, DATA),
+        dynamodb_answers=(dynamodb_ok(),),
+    )
+    assert register(event, services).outcome is Outcome.REGISTERED
+    (put,) = dynamodb.sent
+    return item_from_wire(put.json["Item"])
+
+
+@pytest.mark.parametrize("algorithm", ["SHA512", "MD5", "XXHASH64", "XXHASH3", "XXHASH128"])
+def test_a_checksum_registration_cannot_compute_is_recorded_from_the_wire(algorithm) -> None:
+    item = _register_with_head(
+        **{f"x-amz-checksum-{algorithm.lower()}": "dmFsdWU=", "x-amz-checksum-type": "COMPOSITE"}
+    )
+    assert item["s3_checksum"] == {
+        "algorithm": algorithm,
+        "type": "COMPOSITE",
+        "value": "dmFsdWU=",
+        "provenance": "s3:HeadObject",
+    }
+    assert item["s3_checksum_agreement"] == "not_comparable"
+    assert item["review_hold"] is False
+
+
+def test_a_wrong_sha256_beside_a_sha512_on_the_wire_holds_the_registration() -> None:
+    wrong = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+    item = _register_with_head(
+        **{
+            "x-amz-checksum-sha256": wrong,
+            "x-amz-checksum-sha512": "c2hhNTEy",
+            "x-amz-checksum-type": "FULL_OBJECT",
+        }
+    )
+    assert "s3_checksum" not in item
+    assert item["s3_checksum_reason"] == "ambiguous_checksum"
+    assert item["review_hold"] is True
+    (record,) = item["conflicts"].values()
+    assert json.loads(record["observed"])["reported"] == {"SHA256": wrong, "SHA512": "c2hhNTEy"}
+
+
+@pytest.mark.parametrize(
+    ("headers", "reason"),
+    [
+        ({}, "not_reported"),
+        ({"x-amz-checksum-sha256": "dmFsdWU="}, "incomplete_checksum"),
+        (
+            {"x-amz-checksum-sha256": "dmFsdWU=", "x-amz-checksum-type": "PARTIAL"},
+            "unsupported_checksum",
+        ),
+    ],
+)
+def test_each_unrecorded_checksum_on_the_wire_keeps_its_reason(headers, reason) -> None:
+    item = _register_with_head(**headers)
+    assert "s3_checksum" not in item and item["s3_checksum_reason"] == reason
+    assert item["review_hold"] is False

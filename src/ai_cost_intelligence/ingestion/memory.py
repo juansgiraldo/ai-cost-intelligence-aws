@@ -15,7 +15,7 @@ from collections.abc import Iterator
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 
-from ai_cost_intelligence.ingestion.checksums import S3Checksum
+from ai_cost_intelligence.ingestion.checksums import S3Checksum, UnrecordedChecksum
 from ai_cost_intelligence.ingestion.protocols import (
     HeadFacts,
     KeyNotFound,
@@ -48,6 +48,7 @@ class StoredObject:
     etag: str = "d41d8cd98f00b204e9800998ecf8427e"
     last_modified: str = "2026-11-03T10:15:00Z"
     checksum: S3Checksum | None = None
+    unrecorded: UnrecordedChecksum | None = None
     served: bytes | None = None
 
 
@@ -92,6 +93,7 @@ class MemoryReader:
             etag=stored.etag,
             last_modified=stored.last_modified,
             checksum=stored.checksum,
+            unrecorded=stored.unrecorded,
         )
 
     def stream(

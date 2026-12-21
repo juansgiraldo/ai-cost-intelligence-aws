@@ -14,9 +14,12 @@ from aws_support import Transport, s3_error, s3_ok, s3_status
 from botocore import exceptions as aws
 
 from ai_cost_intelligence.ingestion.checksums import (
+    ALGORITHMS,
+    CHECKSUM_TYPES,
     Digest,
     IncompleteRead,
     S3Checksum,
+    UnrecordedChecksum,
     agreement,
     hash_version,
 )
@@ -94,19 +97,53 @@ def test_head_reads_the_exact_version_with_checksum_mode_and_the_expected_owner(
     assert facts.checksum == S3Checksum("SHA256", "FULL_OBJECT", _sha256(DATA))
 
 
-@pytest.mark.parametrize("algorithm", ["CRC32", "CRC32C", "CRC64NVME", "SHA1", "SHA256"])
+@pytest.mark.parametrize("algorithm", ALGORITHMS)
 @pytest.mark.parametrize("kind", ["FULL_OBJECT", "COMPOSITE"])
-def test_each_handled_checksum_header_is_reported(algorithm: str, kind: str) -> None:
+def test_each_checksum_header_is_reported(algorithm: str, kind: str) -> None:
     headers = {f"x-amz-checksum-{algorithm.lower()}": "dmFsdWU=", "x-amz-checksum-type": kind}
     reader, _ = _reader(s3_ok(_head_headers(**headers)))
     assert reader.head(LOCATION, OWNER).checksum == S3Checksum(algorithm, kind, "dmFsdWU=")
 
 
-@pytest.mark.parametrize("algorithm", ["sha512", "md5", "xxhash64", "xxhash3", "xxhash128"])
-def test_a_checksum_of_another_algorithm_is_reported_as_none(algorithm: str) -> None:
-    headers = {f"x-amz-checksum-{algorithm}": "dmFsdWU=", "x-amz-checksum-type": "FULL_OBJECT"}
+def test_every_checksum_header_the_sdk_parses_is_an_algorithm_recorded() -> None:
+    """The pinned SDK's `HeadObject` output names exactly the algorithms recorded."""
+    model = clients.s3_client("us-east-1").meta.service_model
+    shape = model.operation_model("HeadObject")
+    members = [name for name in shape.output_shape.members if name.startswith("Checksum")]
+    assert sorted(members) == sorted([*(f"Checksum{name}" for name in ALGORITHMS), "ChecksumType"])
+    assert shape.output_shape.members["ChecksumType"].enum == sorted(CHECKSUM_TYPES)
+
+
+def test_two_checksum_headers_are_ambiguous_and_both_kept() -> None:
+    headers = {
+        "x-amz-checksum-sha256": "c2hhMjU2",
+        "x-amz-checksum-sha512": "c2hhNTEy",
+        "x-amz-checksum-type": "FULL_OBJECT",
+    }
     reader, _ = _reader(s3_ok(_head_headers(**headers)))
-    assert reader.head(LOCATION, OWNER).checksum is None
+    facts = reader.head(LOCATION, OWNER)
+    assert facts.checksum is None
+    assert facts.unrecorded == UnrecordedChecksum(
+        "ambiguous_checksum", (("SHA256", "c2hhMjU2"), ("SHA512", "c2hhNTEy")), "FULL_OBJECT"
+    )
+
+
+@pytest.mark.parametrize(
+    ("headers", "reason"),
+    [
+        ({}, "not_reported"),
+        ({"x-amz-checksum-sha256": "c2hhMjU2"}, "incomplete_checksum"),
+        ({"x-amz-checksum-type": "FULL_OBJECT"}, "incomplete_checksum"),
+        (
+            {"x-amz-checksum-sha256": "c2hhMjU2", "x-amz-checksum-type": "PARTIAL"},
+            "unsupported_checksum",
+        ),
+    ],
+)
+def test_each_other_checksum_report_keeps_its_reason(headers: dict, reason: str) -> None:
+    reader, _ = _reader(s3_ok(_head_headers(**headers)))
+    facts = reader.head(LOCATION, OWNER)
+    assert facts.checksum is None and facts.checksum_reason == reason
 
 
 @pytest.mark.parametrize(

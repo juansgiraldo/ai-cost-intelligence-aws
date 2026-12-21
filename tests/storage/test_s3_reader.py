@@ -1,6 +1,7 @@
 """The S3 reader's requests, the facts it reports, and how it reports each kind of failure."""
 
 import hashlib
+import json
 import sys
 from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta, timezone
@@ -8,7 +9,14 @@ from pathlib import Path
 
 import pytest
 
-from ai_cost_intelligence.ingestion.checksums import IncompleteRead, S3Checksum, hash_version
+from ai_cost_intelligence.ingestion.checksums import (
+    ALGORITHMS,
+    IncompleteRead,
+    S3Checksum,
+    UnrecordedChecksum,
+    hash_version,
+)
+from ai_cost_intelligence.ingestion.claims import claim_conditions
 from ai_cost_intelligence.ingestion.protocols import (
     KeyNotFound,
     ObjectLocation,
@@ -16,6 +24,7 @@ from ai_cost_intelligence.ingestion.protocols import (
     ReadUnavailable,
     VersionNotFound,
 )
+from ai_cost_intelligence.ingestion.records import Item, satisfied
 from ai_cost_intelligence.storage.s3 import S3Reader, reported_checksum
 
 sys.path.insert(0, str(Path(__file__).parents[1] / "ingestion"))
@@ -127,28 +136,65 @@ def test_the_time_is_reported_in_utc_and_a_multipart_etag_keeps_its_suffix() -> 
     assert facts.etag == "d41d8cd98f00b204e9800998ecf8427e-9"
 
 
-@pytest.mark.parametrize("algorithm", ["CRC32", "CRC32C", "CRC64NVME", "SHA1", "SHA256"])
+@pytest.mark.parametrize("algorithm", ALGORITHMS)
 @pytest.mark.parametrize("kind", ["FULL_OBJECT", "COMPOSITE"])
-def test_each_handled_algorithm_is_reported_with_its_type(algorithm: str, kind: str) -> None:
+def test_each_algorithm_is_reported_with_its_type(algorithm: str, kind: str) -> None:
     response = {f"Checksum{algorithm}": "value==", "ChecksumType": kind}
     assert reported_checksum(response) == S3Checksum(algorithm, kind, "value==")
 
 
+def test_nothing_reported_is_no_checksum() -> None:
+    assert reported_checksum({}) is None
+    assert reported_checksum({"ChecksumSHA256": None, "ChecksumType": ""}) is None
+
+
 @pytest.mark.parametrize(
-    "response",
+    ("response", "expected"),
     [
-        {},
-        {"ChecksumSHA256": "value=="},  # no type
-        {"ChecksumSHA256": "value==", "ChecksumType": "PARTIAL"},
-        {"ChecksumSHA512": "value==", "ChecksumType": "FULL_OBJECT"},
-        {"ChecksumMD5": "value==", "ChecksumType": "FULL_OBJECT"},
-        {"ChecksumXXHASH64": "value==", "ChecksumType": "FULL_OBJECT"},
-        {"ChecksumSHA256": "a==", "ChecksumCRC32": "b==", "ChecksumType": "FULL_OBJECT"},
-        {"ChecksumSHA256": "", "ChecksumType": "FULL_OBJECT"},
+        (
+            {"ChecksumSHA256": "a=="},
+            UnrecordedChecksum("incomplete_checksum", (("SHA256", "a=="),), None),
+        ),
+        (
+            {"ChecksumType": "FULL_OBJECT"},
+            UnrecordedChecksum("incomplete_checksum", (), "FULL_OBJECT"),
+        ),
+        (
+            {"ChecksumSHA256": "", "ChecksumType": "FULL_OBJECT"},
+            UnrecordedChecksum("incomplete_checksum", (), "FULL_OBJECT"),
+        ),
+        (
+            {"ChecksumSHA256": "a==", "ChecksumType": "PARTIAL"},
+            UnrecordedChecksum("unsupported_checksum", (("SHA256", "a=="),), "PARTIAL"),
+        ),
+        (
+            {"ChecksumBLAKE3": "a==", "ChecksumType": "FULL_OBJECT"},
+            UnrecordedChecksum("unsupported_checksum", (("BLAKE3", "a=="),), "FULL_OBJECT"),
+        ),
+        (
+            {"ChecksumBLAKE3": "a=="},
+            UnrecordedChecksum("unsupported_checksum", (("BLAKE3", "a=="),), None),
+        ),
+        (
+            {"ChecksumSHA256": "a==", "ChecksumCRC32": "b==", "ChecksumType": "FULL_OBJECT"},
+            UnrecordedChecksum(
+                "ambiguous_checksum", (("CRC32", "b=="), ("SHA256", "a==")), "FULL_OBJECT"
+            ),
+        ),
+        (
+            {"ChecksumSHA256": "a==", "ChecksumBLAKE3": "b=="},
+            UnrecordedChecksum("ambiguous_checksum", (("BLAKE3", "b=="), ("SHA256", "a==")), None),
+        ),
     ],
 )
-def test_a_checksum_is_never_guessed(response: dict) -> None:
-    assert reported_checksum(response) is None
+def test_anything_but_one_known_checksum_is_kept_as_reported_with_its_reason(
+    response: dict, expected: UnrecordedChecksum
+) -> None:
+    assert reported_checksum(response) == expected
+    reader, _ = _reader(_head(**response))
+    facts = reader.head(LOCATION, OWNER)
+    assert facts.checksum is None and facts.unrecorded == expected
+    assert facts.checksum_reason == expected.reason
 
 
 def test_a_head_404_is_resolved_by_one_get_of_the_same_version() -> None:
@@ -352,3 +398,78 @@ def test_a_chunk_size_must_be_positive_and_a_body_present() -> None:
     reader, _ = _reader({"VersionId": LOCATION.version_id})
     with pytest.raises(ReadUnavailable):
         reader.stream(LOCATION, OWNER, 4)
+
+
+SHA256_OF_HELLO = "LPJNul+wow4m6DsqxbninhsWHlwfp0JecwQzYpOLmCQ="
+WRONG_SHA256 = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+
+
+def _register_reported(**checksums: str) -> Item:
+    """Register `hello` through the S3 reader, with HeadObject reporting `checksums`."""
+    world = World()
+    location = world.store(GATEWAY_KEY, b"hello")
+    reader, _ = _reader(
+        _head(VersionId=location.version_id, **checksums),
+        _got(Body(b"hello"), VersionId=location.version_id),
+    )
+    world.register(world.event(location), reader=reader)
+    return world.item(location)
+
+
+def _claimable(item: Item) -> bool:
+    return all(satisfied(item, condition) for condition in claim_conditions(0))
+
+
+def test_a_checksum_of_an_algorithm_registration_cannot_compute_is_recorded() -> None:
+    item = _register_reported(ChecksumSHA512="c2hhNTEy", ChecksumType="FULL_OBJECT")
+    assert item["s3_checksum"] == {
+        "algorithm": "SHA512",
+        "type": "FULL_OBJECT",
+        "value": "c2hhNTEy",
+        "provenance": "s3:HeadObject",
+    }
+    assert "s3_checksum_reason" not in item
+    assert item["s3_checksum_agreement"] == "not_comparable"
+    assert item["review_hold"] is False and _claimable(item)
+
+
+def test_a_wrong_comparable_checksum_beside_another_is_never_hidden() -> None:
+    """Two checksums in one answer are ambiguous: neither is recorded as the checksum, both
+    are kept in a conflict, and the hold makes the registration unclaimable."""
+    item = _register_reported(
+        ChecksumSHA256=WRONG_SHA256, ChecksumSHA512="c2hhNTEy", ChecksumType="FULL_OBJECT"
+    )
+    assert "s3_checksum" not in item
+    assert item["s3_checksum_reason"] == "ambiguous_checksum"
+    assert item["review_hold"] is True and not _claimable(item)
+    (record,) = item["conflicts"].values()
+    assert record["fields"] == "s3_checksum"
+    assert json.loads(record["observed"]) == {
+        "reported": {"SHA256": WRONG_SHA256, "SHA512": "c2hhNTEy"},
+        "type": "FULL_OBJECT",
+    }
+
+
+def test_two_checksums_that_would_both_agree_are_still_ambiguous() -> None:
+    item = _register_reported(
+        ChecksumSHA256=SHA256_OF_HELLO, ChecksumCRC32="NhCmhg==", ChecksumType="FULL_OBJECT"
+    )
+    assert item["s3_checksum_reason"] == "ambiguous_checksum"
+    assert item["review_hold"] is True and not _claimable(item)
+
+
+@pytest.mark.parametrize(
+    ("reported", "reason"),
+    [
+        ({}, "not_reported"),
+        ({"ChecksumSHA256": SHA256_OF_HELLO}, "incomplete_checksum"),
+        ({"ChecksumType": "FULL_OBJECT"}, "incomplete_checksum"),
+        ({"ChecksumSHA256": SHA256_OF_HELLO, "ChecksumType": "PARTIAL"}, "unsupported_checksum"),
+        ({"ChecksumBLAKE3": "Ymxha2Uz", "ChecksumType": "FULL_OBJECT"}, "unsupported_checksum"),
+    ],
+)
+def test_each_unrecorded_checksum_keeps_its_own_reason(reported: dict, reason: str) -> None:
+    item = _register_reported(**reported)
+    assert "s3_checksum" not in item and item["s3_checksum_reason"] == reason
+    assert item["s3_checksum_agreement"] == "not_comparable"
+    assert item["review_hold"] is False and _claimable(item)

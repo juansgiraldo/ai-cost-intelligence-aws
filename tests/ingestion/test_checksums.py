@@ -78,7 +78,7 @@ def test_a_checksum_records_what_s3_reported() -> None:
     }
     assert S3Checksum.from_attribute(checksum.attribute()) == checksum
     for bad in (
-        ("MD5", "FULL_OBJECT", "x"),
+        ("BLAKE3", "FULL_OBJECT", "x"),
         ("SHA256", "PARTIAL", "x"),
         ("SHA256", "FULL_OBJECT", ""),
     ):
@@ -225,8 +225,8 @@ def _deferred_winner_and_mismatching_loser(world: World) -> tuple[ObjectLocation
     location = world.store(BEDROCK_KEY, DATA, checksum=wrong_checksum())
     winner = world.prepare(world.event(location), budget=FixedBudget(remaining=0.0))
     loser = world.prepare(world.event(location))
-    assert winner.mismatch is None and winner.item["digest_state"] == "deferred"
-    assert loser.mismatch is not None
+    assert winner.finding is None and winner.item["digest_state"] == "deferred"
+    assert loser.finding is not None
     assert world.commit(winner).outcome is Outcome.REGISTERED
     stored = world.item(location)
     world.pending_loser = loser  # type: ignore[attr-defined]
@@ -313,8 +313,8 @@ def test_the_registration_write_and_a_losing_candidate_share_the_mismatch_finger
     location = world.store(BEDROCK_KEY, DATA, checksum=wrong_checksum())
     first = world.prepare(world.event(location))
     second = world.prepare(world.event(location))
-    assert first.mismatch is not None and second.mismatch is not None
-    assert first.mismatch.fingerprint == second.mismatch.fingerprint
+    assert first.finding is not None and second.finding is not None
+    assert first.finding.fingerprint == second.finding.fingerprint
     world.commit(first)
     assert world.commit(second).conflicts == (ConflictOutcome.ALREADY_RECORDED,)
     assert world.item(location)["conflict_count"] == 1

@@ -6,9 +6,11 @@ that version: one that names another version, or none, is refused, its body clos
 so no byte of an unconfirmed version is hashed.
 
 - `head` is `HeadObject` with checksum mode enabled. The ETag loses the quotes S3 puts
-  around it, `LastModified` becomes ISO-8601 UTC, and the stored checksum is recorded only
-  when S3 reports exactly one of the five algorithms registration handles, with its type;
-  anything else is reported as no checksum, never guessed.
+  around it, and `LastModified` becomes ISO-8601 UTC. The stored checksum is the one value
+  S3 reports, of any algorithm it names, with its type. Whatever else S3 reports is passed
+  on as reported, never guessed: a value without a type or a type without a value is
+  incomplete, an algorithm or type the reader does not know is unsupported, and more than
+  one value is ambiguous, which registration records as a conflict.
 - `stream` is `GetObject`, read in chunks of at most the given size and never buffered
   whole. The returned iterator closes the response body when closed, read or not.
 
@@ -24,7 +26,15 @@ from collections.abc import Iterator
 from datetime import UTC, datetime
 from typing import Any, NoReturn, Protocol
 
-from ai_cost_intelligence.ingestion.checksums import ALGORITHMS, CHECKSUM_TYPES, S3Checksum
+from ai_cost_intelligence.ingestion.checksums import (
+    ALGORITHMS,
+    AMBIGUOUS_CHECKSUM,
+    CHECKSUM_TYPES,
+    INCOMPLETE_CHECKSUM,
+    UNSUPPORTED_CHECKSUM,
+    S3Checksum,
+    UnrecordedChecksum,
+)
 from ai_cost_intelligence.ingestion.protocols import (
     HeadFacts,
     KeyNotFound,
@@ -153,11 +163,13 @@ class S3Reader:
         modified = response.get("LastModified")
         if not (isinstance(size, int) and isinstance(etag, str) and isinstance(modified, datetime)):
             raise ReadUnavailable("HeadObject did not report the size, ETag and time")
+        reported = reported_checksum(response)
         return HeadFacts(
             size=size,
             etag=unquoted(etag),
             last_modified=iso_utc(modified),
-            checksum=reported_checksum(response),
+            checksum=reported if isinstance(reported, S3Checksum) else None,
+            unrecorded=reported if isinstance(reported, UnrecordedChecksum) else None,
         )
 
     def _which_is_missing(self, location: ObjectLocation, parameters: dict[str, str]) -> NoReturn:
@@ -203,16 +215,32 @@ def iso_utc(moment: datetime) -> str:
     return moment.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-def reported_checksum(response: dict[str, Any]) -> S3Checksum | None:
-    """The stored checksum, when S3 reports exactly one, of a handled algorithm, with a
-    known type; otherwise none."""
-    reported = [
-        name.removeprefix("Checksum")
+def reported_checksum(response: dict[str, Any]) -> S3Checksum | UnrecordedChecksum | None:
+    """What a `HeadObject` response reports about the stored checksum.
+
+    One value of a known algorithm with a known type is the checksum. No value and no type
+    is None, nothing reported. Anything else is kept as reported, with its reason: more than
+    one value is ambiguous whatever the algorithms; one value of an unknown algorithm, or
+    with an unknown type, is unsupported; a value without a type, or a type without a
+    value, is incomplete.
+    """
+    values = {
+        name.removeprefix("Checksum"): str(value)
         for name, value in response.items()
-        if name.startswith("Checksum") and name != "ChecksumType" and value
-    ]
-    kind = response.get("ChecksumType")
-    if len(reported) != 1 or reported[0] not in ALGORITHMS or kind not in CHECKSUM_TYPES:
+        if name.startswith("Checksum") and name != "ChecksumType" and value not in (None, "")
+    }
+    kind = response.get("ChecksumType") or None
+    if not values and kind is None:
         return None
-    value = response[f"Checksum{reported[0]}"]
-    return S3Checksum(reported[0], kind, value) if isinstance(value, str) else None
+    reported = tuple(sorted(values.items()))
+    kind_text = str(kind) if kind is not None else None
+    if len(values) > 1:
+        return UnrecordedChecksum(AMBIGUOUS_CHECKSUM, reported, kind_text)
+    if not values or kind is None:
+        if values and next(iter(values)) not in ALGORITHMS:
+            return UnrecordedChecksum(UNSUPPORTED_CHECKSUM, reported, kind_text)
+        return UnrecordedChecksum(INCOMPLETE_CHECKSUM, reported, kind_text)
+    ((algorithm, value),) = values.items()
+    if algorithm not in ALGORITHMS or kind not in CHECKSUM_TYPES:
+        return UnrecordedChecksum(UNSUPPORTED_CHECKSUM, reported, kind_text)
+    return S3Checksum(algorithm, kind, value)
