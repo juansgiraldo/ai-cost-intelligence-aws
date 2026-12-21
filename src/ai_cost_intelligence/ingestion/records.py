@@ -3,7 +3,9 @@
 A registration is one item per object version. Its attributes are strings, whole numbers,
 booleans and maps of the same, which is all a registry item holds. A value that is unknown
 or does not apply is left out, and a companion `<field>_reason` attribute names why; no
-attribute is ever null or an empty string.
+attribute is ever null or an empty string. Names and map keys are never empty, strings are
+valid Unicode, and whole numbers have at most 38 digits, which is what DynamoDB stores, so
+an item or update the in-memory registry accepts is one DynamoDB accepts too.
 
 Every change after the registration write is an `Update`: the conditions it requires and the
 changes it makes to one item, applied atomically or not at all. Describing them as data keeps
@@ -22,6 +24,8 @@ Item: TypeAlias = dict[str, Attribute]
 
 SCHEMA = "raw-object-registration/v1"
 MAX_CONFLICTS = 10
+MAX_NUMBER = 10**38 - 1
+"""The largest whole number an attribute may hold: DynamoDB keeps 38 significant digits."""
 
 IDENTITY_FIELDS = ("object_id", "bucket", "key", "version_id")
 """Written once, by the registration write, and never changed."""
@@ -89,41 +93,71 @@ def mapping(item: Item, name: str) -> dict[str, Attribute] | None:
 
 
 def check_attributes(item: Item) -> None:
-    """Refuse an item holding an empty string, or a value of a type an item cannot hold."""
+    """Refuse an item holding a value a registry item cannot hold: an empty name, map key or
+    string, a string that is not valid Unicode, a number beyond 38 digits, or another type."""
     for name, value in item.items():
-        _check_attribute(name, value)
+        check_attribute(name, value)
 
 
-def _check_attribute(name: str, value: object) -> None:
-    if not name:
-        raise ValueError("attribute names must not be empty")
+def check_attribute(name: str, value: object) -> None:
+    """Refuse one named value that a registry item cannot hold."""
+    if not isinstance(name, str) or not name:
+        raise ValueError("attribute names and map keys must be non-empty strings")
+    _check_text(name, "name")
     if isinstance(value, str):
         if not value:
             raise ValueError(f"attribute {name!r} is an empty string")
+        _check_text(value, f"attribute {name!r}")
+    elif isinstance(value, bool):
+        pass
+    elif isinstance(value, int):
+        if abs(value) > MAX_NUMBER:
+            raise ValueError(f"attribute {name!r} has more than 38 digits")
     elif isinstance(value, dict):
         for key, inner in value.items():
-            if not isinstance(key, str):
-                raise TypeError(f"map {name!r} has a key that is not a string")
-            _check_attribute(f"{name}.{key}", inner)
-    elif not isinstance(value, int):
+            if not isinstance(key, str) or not key:
+                raise ValueError(f"map {name!r} has a key that is not a non-empty string")
+            check_attribute(f"{name}.{key}", inner)
+    else:
         raise TypeError(f"attribute {name!r} has unsupported type {type(value).__name__}")
+
+
+def _check_text(value: str, what: str) -> None:
+    try:
+        value.encode("utf-8")
+    except UnicodeEncodeError:
+        raise ValueError(f"{what} is not valid Unicode text") from None
 
 
 # Conditions an update requires. A registry evaluates them on the current item, all at once.
 
 
+def _check_compared(value: Attribute) -> None:
+    if isinstance(value, dict):
+        raise TypeError("conditions compare strings, numbers and booleans, never maps")
+    check_attribute("value", value)
+
+
 @dataclass(frozen=True)
 class Equals:
+    """The attribute exists, has the type of `value` and equals it."""
+
     name: str
     value: Attribute
+
+    def __post_init__(self) -> None:
+        _check_compared(self.value)
 
 
 @dataclass(frozen=True)
 class NotEquals:
-    """The attribute exists and differs from `value`."""
+    """The attribute exists and differs from `value`, in type or in value."""
 
     name: str
     value: Attribute
+
+    def __post_init__(self) -> None:
+        _check_compared(self.value)
 
 
 @dataclass(frozen=True)
@@ -169,8 +203,10 @@ class Update:
     """A conditional change to one existing item.
 
     The item must exist and meet every condition; then every change is applied together.
-    `entries` sets entries inside map attributes, and `add` increments a number. Each
-    attribute, and each entry of a map, is changed at most once.
+    `entries` sets entries inside map attributes, which must already exist, and `add`
+    increments a number, counting from zero when the attribute is absent. Each attribute,
+    and each entry of a map, is changed at most once, and an update changes something.
+    Every name, key and value must be one an item can hold.
     """
 
     conditions: tuple[Condition, ...] = ()
@@ -180,6 +216,22 @@ class Update:
     add: tuple[tuple[str, int], ...] = ()
 
     def __post_init__(self) -> None:
+        if not (self.set or self.entries or self.remove or self.add):
+            raise ValueError("an update must change something")
+        for name, value in self.set:
+            check_attribute(name, value)
+        for name, key, value in self.entries:
+            check_attribute(name, {key: value})
+        for name in self.remove:
+            check_attribute(name, True)
+        for name, amount in self.add:
+            check_attribute(name, amount)
+            if isinstance(amount, bool):
+                raise TypeError("an update adds whole numbers, not booleans")
+        for condition in self.conditions:
+            check_attribute(condition.name, True)
+            if isinstance(condition, EntryAbsent | EntryPresent):
+                check_attribute(condition.name, {condition.key: True})
         touched = [name for name, _ in self.set] + list(self.remove)
         touched += [name for name, _ in self.add]
         maps = {name for name, _, _ in self.entries}
