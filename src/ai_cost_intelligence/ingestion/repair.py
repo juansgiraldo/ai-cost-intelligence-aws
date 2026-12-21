@@ -284,9 +284,15 @@ def complete_digest(object_id: str, operation_id: str, services: Services) -> Re
     One update writes the digest, its state and the checksum agreement, records the
     operation, and, when the checksums disagree or `HeadObject` now reports more than one
     checksum, records each finding and sets the hold, so the digest never becomes verified
-    without its hold. A checksum already recorded is never replaced or removed. When the registration recorded no S3
-    checksum and `HeadObject` now reports one, the same update records it, with provenance
-    `s3:HeadObject`, and the digest is compared with it. The update requires the digest to be
+    without its hold. A checksum already recorded is never replaced or removed. When the
+    registration recorded no S3 checksum and `HeadObject` now reports one, the same update
+    records it, with provenance `s3:HeadObject`, and the digest is compared with it. Other
+    checksum metadata `HeadObject` now reports is noted, by its reason, in the operation's
+    record only; the item's own reason stays as registration recorded it.
+
+    A size, ETag or checksum that contradicts the item is recorded as a conflict with the
+    hold, together with any ambiguous checksum report read with it, in one conflict update,
+    and nothing is hashed or written. The update requires the digest to be
     still deferred and absent, the checksum still absent when it records one, the operation
     id to be new and the conflict map to be as it was read. It never changes the processing
     state or `state_version`. A completion that loses to a concurrent one records what it
@@ -309,7 +315,10 @@ def complete_digest(object_id: str, operation_id: str, services: Services) -> Re
     stated: Item = {"size": head.size, "s3_etag": head.etag}
     if head.checksum is not None:
         stated["s3_checksum"] = head.checksum.attribute()
-    findings, contradicted = _findings(stated, item, [], source="digest_completion", at=now)
+    found: list[Conflict] = []
+    if head.unrecorded is not None and head.unrecorded.ambiguous:
+        found.append(ambiguity(head.unrecorded, source="digest_completion", at=now))
+    findings, contradicted = _findings(stated, item, found, source="digest_completion", at=now)
     if contradicted:
         return RepairResult(
             RepairOutcome.CONTRADICTION, conflicts=_record(findings, object_id, services)
@@ -328,19 +337,18 @@ def complete_digest(object_id: str, operation_id: str, services: Services) -> Re
     )
     assert not isinstance(digest, Deferred)
     agreed = agreement(checksum, digest)
-    found: list[Conflict] = []
     if agreed is Agreement.MISMATCH:
         assert checksum is not None and digest.computed_checksum is not None
-        found.append(
-            mismatch(checksum, digest.computed_checksum, source="digest_completion", at=now)
+        found.insert(
+            0, mismatch(checksum, digest.computed_checksum, source="digest_completion", at=now)
         )
-    if head.unrecorded is not None and head.unrecorded.ambiguous:
-        found.append(ambiguity(head.unrecorded, source="digest_completion", at=now))
     record: dict[str, Attribute] = {
         "kind": "digest_completion",
         "at": now,
         "handler_version": services.settings.handler_version,
     }
+    if head.unrecorded is not None:
+        record["observed_checksum_reason"] = head.unrecorded.reason
     conditions: tuple[Condition, ...] = (
         Equals("digest_state", DigestState.DEFERRED.value),
         Absent("content_sha256"),

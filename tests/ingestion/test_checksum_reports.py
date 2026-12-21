@@ -14,8 +14,10 @@ import pytest
 from registration_support import (
     BEDROCK_KEY,
     LIFECYCLE_FIELDS,
+    ResponseLost,
     World,
     deferred_registration,
+    fill_conflicts,
     sha256_checksum,
     unreadable_registration,
     without,
@@ -225,6 +227,115 @@ def test_completion_keeps_a_recorded_checksum_whatever_is_reported_now(report) -
     item = world.item(object_id)
     assert item["s3_checksum"] == recorded and item["s3_checksum_agreement"] == "match"
     assert item["review_hold"] is False
+
+
+@pytest.mark.parametrize("report", [INCOMPLETE, UNSUPPORTED])
+def test_completion_keeps_the_reason_it_reads_in_its_record_and_the_original_facts(report) -> None:
+    world = World()
+    location, object_id = deferred_registration(world, DATA)
+    before = world.item(object_id)
+    _reports(world, location, report)
+    assert complete_digest(object_id, "complete-1", world.services()).outcome is (
+        RepairOutcome.COMPLETED
+    )
+    item = world.item(object_id)
+    assert item["s3_checksum_reason"] == "not_reported" and "s3_checksum" not in item
+    assert item["s3_checksum_agreement"] == "not_comparable" and _claimable(item)
+    record = item["repairs"]["complete-1"]  # type: ignore[index]
+    assert record["observed_checksum_reason"] == report.reason  # type: ignore[index]
+    assert "s3_checksum_recorded" not in record  # type: ignore[operator]
+    facts = ("size", "s3_etag", "s3_last_modified", "facts_source", "s3_checksum_reason")
+    assert {name: item[name] for name in facts} == {name: before[name] for name in facts}
+
+
+def test_completion_that_reads_no_checksum_adds_no_reason_to_its_record() -> None:
+    world = World()
+    _, object_id = deferred_registration(world, DATA)
+    complete_digest(object_id, "complete-1", world.services())
+    record = world.item(object_id)["repairs"]["complete-1"]  # type: ignore[index]
+    assert "observed_checksum_reason" not in record  # type: ignore[operator]
+
+
+# A contradiction and an ambiguous report read together
+
+
+def _contradicted(world: World, location: object, change: str) -> None:
+    """Make S3 report a different size or ETag for the stored version, and an ambiguous
+    checksum, from now on."""
+    stored = world.reader.objects[location]  # type: ignore[index]
+    if change == "size":
+        stored.data += b" and more"
+    else:
+        stored.etag = "0123456789abcdef0123456789abcdef"
+    _reports(world, location, AMBIGUOUS)
+
+
+def _contradiction_records(item: Item) -> list[dict]:
+    return [
+        record
+        for record in item["conflicts"].values()  # type: ignore[union-attr]
+        if record.get("fields") not in ("other", "s3_checksum")
+    ]
+
+
+FACTS = ("size", "s3_etag", "s3_last_modified", "facts_source", "s3_checksum", "digest_state")
+
+
+@pytest.mark.parametrize("change", ["size", "etag"])
+@pytest.mark.parametrize(("existing", "recorded"), [(0, 2), (9, 1), (10, 0)])
+def test_completion_records_a_contradiction_and_an_ambiguous_report_together(
+    change: str, existing: int, recorded: int
+) -> None:
+    world = World()
+    location, object_id = deferred_registration(world, DATA, checksum=sha256_checksum(DATA))
+    fill_conflicts(world, object_id, existing)
+    before = world.item(object_id)
+    _contradicted(world, location, change)
+    streams = world.reader.streams
+
+    result = complete_digest(object_id, "complete-1", world.services())
+
+    assert result.outcome is RepairOutcome.CONTRADICTION
+    assert len(result.conflicts) == 2
+    item = world.item(object_id)
+    assert len(item["conflicts"]) == existing + recorded  # type: ignore[arg-type]
+    assert item["conflict_count"] == existing + recorded
+    assert bool(item.get("conflicts_overflow")) is (existing + 2 > 10)
+    if recorded == 2:
+        _assert_ambiguity_kept(item)
+        (contradiction,) = _contradiction_records(item)
+        assert contradiction["fields"] == change.replace("etag", "s3_etag")
+    if recorded == 0:
+        assert item["conflicts"] == before["conflicts"]
+    assert item["review_hold"] is True and not _claimable(item)
+    assert world.reader.streams == streams
+    assert item["digest_state"] == "deferred" and "content_sha256" not in item
+    assert "complete-1" not in (item.get("repairs") or {})  # type: ignore[operator]
+    assert {name: item[name] for name in FACTS} == {name: before[name] for name in FACTS}
+
+
+@pytest.mark.parametrize("existing", [0, 9, 10])
+def test_a_contradiction_and_an_ambiguous_report_survive_repetition_and_a_lost_response(
+    existing: int,
+) -> None:
+    world = World()
+    location, object_id = deferred_registration(world, DATA, checksum=sha256_checksum(DATA))
+    fill_conflicts(world, object_id, existing)
+    _contradicted(world, location, "etag")
+    world.registry.lose_applied.append("update")
+    with pytest.raises(ResponseLost):
+        complete_digest(object_id, "complete-1", world.services())
+    held = world.item(object_id)
+    assert held["review_hold"] is True and held["conflict_count"] == min(existing + 2, 10)
+    if existing == 0:
+        _assert_ambiguity_kept(held)
+    streams = world.reader.streams
+
+    for operation_id in ("complete-1", "complete-1", "complete-2"):
+        result = complete_digest(object_id, operation_id, world.services())
+        assert result.outcome is RepairOutcome.CONTRADICTION
+        assert world.item(object_id) == held
+    assert world.reader.streams == streams
 
 
 # One ambiguity, one conflict
