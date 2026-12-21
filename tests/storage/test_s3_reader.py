@@ -197,6 +197,59 @@ def test_anything_but_one_known_checksum_is_kept_as_reported_with_its_reason(
     assert facts.checksum_reason == expected.reason
 
 
+def _with_headers(parsed: dict, headers: dict) -> dict:
+    """A response with `parsed` fields and the raw headers botocore keeps beside them."""
+    return {**parsed, "ResponseMetadata": {"HTTPHeaders": headers}}
+
+
+def test_a_checksum_both_parsed_and_in_its_header_is_one_checksum() -> None:
+    response = _with_headers(
+        {"ChecksumSHA256": "a==", "ChecksumType": "FULL_OBJECT"},
+        {"x-amz-checksum-sha256": "a==", "X-Amz-Checksum-Type": "FULL_OBJECT"},
+    )
+    assert reported_checksum(response) == S3Checksum("SHA256", "FULL_OBJECT", "a==")
+
+
+@pytest.mark.parametrize(
+    ("headers", "expected"),
+    [
+        (
+            {"x-amz-checksum-future": "f=="},
+            UnrecordedChecksum("unsupported_checksum", (("FUTURE", "f=="),), "FULL_OBJECT"),
+        ),
+        (
+            {"x-amz-checksum-future": "f==", "x-amz-checksum-sha256": "a=="},
+            UnrecordedChecksum(
+                "ambiguous_checksum", (("FUTURE", "f=="), ("SHA256", "a==")), "FULL_OBJECT"
+            ),
+        ),
+        (
+            {"x-amz-checksum-sha256": "a==", "x-amz-checksum-mode": "ENABLED"},
+            S3Checksum("SHA256", "FULL_OBJECT", "a=="),
+        ),
+        (
+            {"x-amz-checksum-sha256": "a==", "x-amz-checksum-future": ""},
+            S3Checksum("SHA256", "FULL_OBJECT", "a=="),
+        ),
+    ],
+)
+def test_a_checksum_header_counts_whether_or_not_it_was_parsed(headers: dict, expected) -> None:
+    """`x-amz-checksum-future` is a synthetic algorithm, not one AWS is known to send."""
+    parsed = {"ChecksumType": "FULL_OBJECT"}
+    if "x-amz-checksum-sha256" in headers:
+        parsed["ChecksumSHA256"] = headers["x-amz-checksum-sha256"]
+    assert reported_checksum(_with_headers(parsed, headers)) == expected
+
+
+def test_a_header_and_parsed_field_that_disagree_are_refused() -> None:
+    response = _with_headers(
+        {"ChecksumSHA256": "a==", "ChecksumType": "FULL_OBJECT"},
+        {"x-amz-checksum-sha256": "b==", "x-amz-checksum-type": "FULL_OBJECT"},
+    )
+    with pytest.raises(ReadUnavailable, match="two values"):
+        reported_checksum(response)
+
+
 def test_a_head_404_is_resolved_by_one_get_of_the_same_version() -> None:
     for code, error in (("NoSuchVersion", VersionNotFound), ("NoSuchKey", KeyNotFound)):
         reader, client = _reader(ClientError("404", 404), ClientError(code, 404))

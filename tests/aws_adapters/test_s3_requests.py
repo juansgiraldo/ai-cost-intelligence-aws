@@ -128,11 +128,41 @@ def test_two_checksum_headers_are_ambiguous_and_both_kept() -> None:
     )
 
 
+# Synthetic compatibility cases: `x-amz-checksum-future` stands for an algorithm S3 might
+# add after the pinned SDK. It is not observed AWS behaviour. Botocore leaves such a header
+# out of the parsed `Checksum*` fields and keeps it only among the raw response headers.
+
+
+def test_a_checksum_header_the_sdk_does_not_parse_is_unsupported_not_absent() -> None:
+    headers = {"x-amz-checksum-future": "ZnV0dXJl", "x-amz-checksum-type": "FULL_OBJECT"}
+    reader, _ = _reader(s3_ok(_head_headers(**headers)))
+    facts = reader.head(LOCATION, OWNER)
+    assert facts.checksum is None
+    assert facts.unrecorded == UnrecordedChecksum(
+        "unsupported_checksum", (("FUTURE", "ZnV0dXJl"),), "FULL_OBJECT"
+    )
+
+
+def test_a_checksum_header_the_sdk_does_not_parse_beside_a_sha256_is_ambiguous() -> None:
+    headers = {
+        "x-amz-checksum-future": "ZnV0dXJl",
+        "x-amz-checksum-sha256": _sha256(DATA),
+        "x-amz-checksum-type": "FULL_OBJECT",
+    }
+    reader, _ = _reader(s3_ok(_head_headers(**headers)))
+    facts = reader.head(LOCATION, OWNER)
+    assert facts.checksum is None
+    assert facts.unrecorded == UnrecordedChecksum(
+        "ambiguous_checksum", (("FUTURE", "ZnV0dXJl"), ("SHA256", _sha256(DATA))), "FULL_OBJECT"
+    )
+
+
 @pytest.mark.parametrize(
     ("headers", "reason"),
     [
         ({}, "not_reported"),
         ({"x-amz-checksum-sha256": "c2hhMjU2"}, "incomplete_checksum"),
+        ({"x-amz-checksum-future": "ZnV0dXJl"}, "unsupported_checksum"),
         ({"x-amz-checksum-type": "FULL_OBJECT"}, "incomplete_checksum"),
         (
             {"x-amz-checksum-sha256": "c2hhMjU2", "x-amz-checksum-type": "PARTIAL"},

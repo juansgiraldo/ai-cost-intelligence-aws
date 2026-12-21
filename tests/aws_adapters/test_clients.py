@@ -4,6 +4,7 @@ A full registration then runs through both real clients, answered offline, from 
 documented S3 event to the conditional write of the registration.
 """
 
+import base64
 import copy
 import hashlib
 import json
@@ -250,6 +251,35 @@ def test_a_wrong_sha256_beside_a_sha512_on_the_wire_holds_the_registration() -> 
     assert item["review_hold"] is True
     (record,) = item["conflicts"].values()
     assert json.loads(record["observed"])["reported"] == {"SHA256": wrong, "SHA512": "c2hhNTEy"}
+
+
+# Synthetic compatibility cases: `x-amz-checksum-future` stands for an algorithm S3 might
+# add after the pinned SDK, not for anything AWS is known to send.
+
+
+def test_an_algorithm_the_sdk_does_not_parse_registers_as_unsupported() -> None:
+    item = _register_with_head(
+        **{"x-amz-checksum-future": "ZnV0dXJl", "x-amz-checksum-type": "FULL_OBJECT"}
+    )
+    assert "s3_checksum" not in item
+    assert item["s3_checksum_reason"] == "unsupported_checksum"
+    assert item["review_hold"] is False and item["conflicts"] == {}
+
+
+def test_an_algorithm_the_sdk_does_not_parse_beside_a_matching_sha256_holds() -> None:
+    matching = base64.b64encode(hashlib.sha256(DATA).digest()).decode()
+    item = _register_with_head(
+        **{
+            "x-amz-checksum-future": "ZnV0dXJl",
+            "x-amz-checksum-sha256": matching,
+            "x-amz-checksum-type": "FULL_OBJECT",
+        }
+    )
+    assert "s3_checksum" not in item
+    assert item["s3_checksum_reason"] == "ambiguous_checksum"
+    assert item["review_hold"] is True
+    (record,) = item["conflicts"].values()
+    assert json.loads(record["observed"])["reported"] == {"FUTURE": "ZnV0dXJl", "SHA256": matching}
 
 
 @pytest.mark.parametrize(

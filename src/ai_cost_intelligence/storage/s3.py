@@ -215,20 +215,42 @@ def iso_utc(moment: datetime) -> str:
     return moment.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+CHECKSUM_HEADER = "x-amz-checksum-"
+NOT_CHECKSUM_VALUES = ("type", "mode", "algorithm")
+"""Names after `x-amz-checksum-` that carry metadata about a checksum, not a value."""
+
+
 def reported_checksum(response: dict[str, Any]) -> S3Checksum | UnrecordedChecksum | None:
     """What a `HeadObject` response reports about the stored checksum.
+
+    The values are those of the parsed `Checksum*` fields together with every
+    `x-amz-checksum-*` response header, since the SDK parses only the algorithms its model
+    names and keeps any other header only among the raw headers. A value reported both ways
+    counts once; the type and other metadata are not values.
 
     One value of a known algorithm with a known type is the checksum. No value and no type
     is None, nothing reported. Anything else is kept as reported, with its reason: more than
     one value is ambiguous whatever the algorithms; one value of an unknown algorithm, or
     with an unknown type, is unsupported; a value without a type, or a type without a
-    value, is incomplete.
+    value, is incomplete. A header and a parsed field that give one algorithm different
+    values are refused as unavailable, since neither can be chosen.
     """
     values = {
         name.removeprefix("Checksum"): str(value)
         for name, value in response.items()
         if name.startswith("Checksum") and name != "ChecksumType" and value not in (None, "")
     }
+    headers = (response.get("ResponseMetadata") or {}).get("HTTPHeaders") or {}
+    for header, value in headers.items():
+        name = str(header).lower()
+        if not name.startswith(CHECKSUM_HEADER) or value in (None, ""):
+            continue
+        suffix = name.removeprefix(CHECKSUM_HEADER)
+        if suffix in NOT_CHECKSUM_VALUES:
+            continue
+        algorithm = suffix.upper()
+        if values.setdefault(algorithm, str(value)) != str(value):
+            raise ReadUnavailable(f"HeadObject reported two values for checksum {algorithm}")
     kind = response.get("ChecksumType") or None
     if not values and kind is None:
         return None
