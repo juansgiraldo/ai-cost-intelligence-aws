@@ -11,12 +11,13 @@ outside its route's documented layout is an `unrecognized_object`: recorded, but
 claimed by batch processing.
 """
 
-import json
 import re
 from dataclasses import dataclass, replace
 from datetime import date, datetime
 from hashlib import sha256
 
+from ai_cost_intelligence.ingestion import strict_json
+from ai_cost_intelligence.ingestion.strict_json import StrictJsonError
 from ai_cost_intelligence.scenario.declarations import (
     BEDROCK_MODEL_INVOCATION_LOG_PROFILE,
     CUR_DELIVERY_PROFILE,
@@ -80,7 +81,16 @@ _CUR_OVERWRITE_DATA = re.compile(rf"data/{_PERIOD}/[^/]+")
 
 
 class RoutesError(ValueError):
-    """The route configuration is refused."""
+    """The route configuration is refused.
+
+    `json_problem` is set when the document itself cannot be read as one JSON value: a fixed
+    description from `strict_json` that quotes nothing from the document. Other refusals
+    name the routes, buckets or accounts at fault, so they are for the person reviewing
+    the configuration, not for a log."""
+
+    def __init__(self, message: str, *, json_problem: str | None = None) -> None:
+        super().__init__(message)
+        self.json_problem = json_problem
 
 
 @dataclass(frozen=True)
@@ -133,11 +143,16 @@ class RouteConfiguration:
 
 
 def load_routes(document: bytes) -> RouteConfiguration:
-    """Load a reviewed route configuration, refusing anything that could match a key twice."""
+    """Load a reviewed route configuration, refusing anything that could match a key twice,
+    and a document that could be read two ways: a key repeated in any object, or a number
+    that is not finite (`strict_json`)."""
+    problem: str | None = None
     try:
-        data = json.loads(document)
-    except (UnicodeDecodeError, json.JSONDecodeError) as error:
-        raise RoutesError(f"the route configuration is not JSON: {error}") from error
+        data = strict_json.loads(document)
+    except StrictJsonError as error:
+        problem = error.problem
+    if problem is not None:
+        raise RoutesError(f"the route configuration {problem}", json_problem=problem)
     if not isinstance(data, dict) or data.get("schema") != SCHEMA:
         raise RoutesError(f"the route configuration must have schema {SCHEMA!r}")
     owners = _owners(data.get("buckets"))
