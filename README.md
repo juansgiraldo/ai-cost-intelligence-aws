@@ -233,6 +233,7 @@ The financial calculations live in a shared Python core. The local runner assemb
 | [`reconciliation/`](src/ai_cost_intelligence/reconciliation/) | Consolidation, pricing, billing snapshots, reconciliation and allocation arithmetic. |
 | [`attribution/`](src/ai_cost_intelligence/attribution/) | Ownership resolution and allocation policies. |
 | [`scenario/`](src/ai_cost_intelligence/scenario/) | Shared declarations, model catalog and strict input helpers. |
+| [`ingestion/`](src/ai_cost_intelligence/ingestion/) | Raw object registration logic, run offline against in-memory storage; no AWS adapter or handler. |
 | [`application/`](src/ai_cost_intelligence/application/) | Scenario loading and workflow orchestration. |
 | [`reporting/`](src/ai_cost_intelligence/reporting/) | JSON, Markdown and run-manifest generation, and reading a published run back. |
 | [`analyst/`](src/ai_cost_intelligence/analyst/) | The analyst: read-only tools, facts and evidence, typed answers and their checks, limits; `agent/` holds the LangGraph conversation and sessions, and `providers/` the Bedrock adapter. |
@@ -313,7 +314,7 @@ Additional providers, currency conversion and dashboards are future extensions. 
 | [Testing](docs/testing.md) | Understand verification, scenario coverage and its limits. |
 | [Expected Answers](tests/expected/README.md) | Trace reported figures to independent worked calculations. |
 | [Architecture](docs/architecture.md) | See how the local workflow works and how it maps to the intended AWS design. |
-| [Raw Object Registration](docs/raw-object-registration.md) | Review how evidence files delivered to S3 are to be registered. A specification; nothing implements it yet. |
+| [Raw Object Registration](docs/raw-object-registration.md) | Review how evidence files delivered to S3 are to be registered. The logic is implemented and tested offline; no AWS adapter, handler or infrastructure exists. |
 | [Implementation Status](docs/implementation-status.md) | Check what is implemented and tested, what is planned, and which formats are synthetic. |
 | [Changelog](CHANGELOG.md) | Read the release notes. |
 
