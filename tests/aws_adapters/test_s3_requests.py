@@ -1,0 +1,187 @@
+"""The S3 reader through a real boto3 client, answered offline with raw HTTP.
+
+Each request is checked as botocore would send it, and each answer, headers and bodies
+included, is parsed by botocore as it would parse S3's. A `HeadObject` that fails carries
+no body, so its error code is only the HTTP status.
+"""
+
+import base64
+import hashlib
+import zlib
+
+import pytest
+from aws_support import Transport, s3_error, s3_ok, s3_status
+from botocore import exceptions as aws
+
+from ai_cost_intelligence.ingestion.checksums import (
+    Digest,
+    IncompleteRead,
+    S3Checksum,
+    agreement,
+    hash_version,
+)
+from ai_cost_intelligence.ingestion.protocols import (
+    KeyNotFound,
+    ObjectLocation,
+    ReadDenied,
+    ReadUnavailable,
+    VersionNotFound,
+)
+from ai_cost_intelligence.ingestion.records import Agreement
+from ai_cost_intelligence.storage import clients
+from ai_cost_intelligence.storage.s3 import S3Reader
+
+BUCKET = "amzn-s3-demo-bucket1"
+KEY = "bedrock/AWSLogs/111122223333/a b+c=d.json.gz"
+VERSION = "IYV3p45BT0ac8hjHg1houSdS1a.Mro8e"
+OWNER = "111122223333"
+LOCATION = ObjectLocation(BUCKET, KEY, VERSION)
+DATA = b"the stored bytes of one version"
+
+
+def _reader(*planned: object) -> tuple[S3Reader, Transport]:
+    reader = clients.s3_reader("us-east-1")
+    return reader, Transport(reader._client, *planned)
+
+
+def _head_headers(**extra: str) -> dict[str, str]:
+    return {
+        "content-length": str(len(DATA)),
+        "etag": '"0f343b0931126a20f133d67c2b018a3b"',
+        "last-modified": "Tue, 03 Nov 2026 10:15:00 GMT",
+        "x-amz-version-id": VERSION,
+        **extra,
+    }
+
+
+def _sha256(data: bytes) -> str:
+    return base64.b64encode(hashlib.sha256(data).digest()).decode()
+
+
+def test_head_reads_the_exact_version_with_checksum_mode_and_the_expected_owner() -> None:
+    reader, transport = _reader(
+        s3_ok(
+            _head_headers(
+                **{"x-amz-checksum-sha256": _sha256(DATA), "x-amz-checksum-type": "FULL_OBJECT"}
+            )
+        )
+    )
+    facts = reader.head(LOCATION, OWNER)
+    (sent,) = transport.sent
+    assert sent.method == "HEAD"
+    assert sent.host == f"{BUCKET}.s3.us-east-1.amazonaws.com"
+    assert sent.key == KEY
+    assert sent.query == {"versionId": [VERSION]}
+    assert sent.headers["x-amz-expected-bucket-owner"] == OWNER
+    assert sent.headers["x-amz-checksum-mode"] == "ENABLED"
+    assert facts.size == len(DATA)
+    assert facts.etag == "0f343b0931126a20f133d67c2b018a3b"
+    assert facts.last_modified == "2026-11-03T10:15:00Z"
+    assert facts.checksum == S3Checksum("SHA256", "FULL_OBJECT", _sha256(DATA))
+
+
+@pytest.mark.parametrize("algorithm", ["CRC32", "CRC32C", "CRC64NVME", "SHA1", "SHA256"])
+@pytest.mark.parametrize("kind", ["FULL_OBJECT", "COMPOSITE"])
+def test_each_handled_checksum_header_is_reported(algorithm: str, kind: str) -> None:
+    headers = {f"x-amz-checksum-{algorithm.lower()}": "dmFsdWU=", "x-amz-checksum-type": kind}
+    reader, _ = _reader(s3_ok(_head_headers(**headers)))
+    assert reader.head(LOCATION, OWNER).checksum == S3Checksum(algorithm, kind, "dmFsdWU=")
+
+
+@pytest.mark.parametrize("algorithm", ["sha512", "md5", "xxhash64", "xxhash3", "xxhash128"])
+def test_a_checksum_of_another_algorithm_is_reported_as_none(algorithm: str) -> None:
+    headers = {f"x-amz-checksum-{algorithm}": "dmFsdWU=", "x-amz-checksum-type": "FULL_OBJECT"}
+    reader, _ = _reader(s3_ok(_head_headers(**headers)))
+    assert reader.head(LOCATION, OWNER).checksum is None
+
+
+@pytest.mark.parametrize(
+    ("code", "error"), [("NoSuchVersion", VersionNotFound), ("NoSuchKey", KeyNotFound)]
+)
+def test_a_head_404_is_named_by_one_get_of_the_same_version(code: str, error: type) -> None:
+    reader, transport = _reader(s3_status(404), s3_error(code, 404))
+    with pytest.raises(error):
+        reader.head(LOCATION, OWNER)
+    head, get = transport.sent
+    assert (head.method, get.method) == ("HEAD", "GET")
+    assert get.key == KEY and get.query == {"versionId": [VERSION]}
+    assert get.headers["x-amz-expected-bucket-owner"] == OWNER
+
+
+def test_access_denied_is_not_retried() -> None:
+    reader, transport = _reader(s3_status(403))
+    with pytest.raises(ReadDenied):
+        reader.head(LOCATION, OWNER)
+    reader, transport = _reader(s3_error("AccessDenied", 403))
+    with pytest.raises(ReadDenied):
+        reader.stream(LOCATION, OWNER, 4)
+    assert len(transport.sent) == 1
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        s3_status(503),
+        s3_status(500),
+        aws.ConnectTimeoutError(endpoint_url=f"https://{BUCKET}.s3.us-east-1.amazonaws.com"),
+    ],
+)
+def test_transient_failures_are_retried_twice_then_reported(answer, backoff) -> None:
+    reader, transport = _reader(answer, answer)
+    with pytest.raises(ReadUnavailable):
+        reader.head(LOCATION, OWNER)
+    assert len(transport.sent) == clients.S3_MAX_ATTEMPTS == 2
+    assert len(backoff) == 1
+
+
+def _hash(reader: S3Reader, size: int, checksum: S3Checksum | None = None) -> Digest:
+    result = hash_version(
+        lambda: reader.stream(LOCATION, OWNER, 8),
+        size=size,
+        checksum=checksum,
+        max_bytes=None,
+        remaining_seconds=None,
+        margin_seconds=0.0,
+    )
+    assert isinstance(result, Digest)
+    return result
+
+
+def test_the_stream_reads_the_exact_version_in_chunks_and_closes_its_body() -> None:
+    reader, transport = _reader(
+        s3_ok({"content-length": str(len(DATA)), "x-amz-version-id": VERSION}, DATA)
+    )
+    digest = _hash(reader, len(DATA))
+    (sent,) = transport.sent
+    assert sent.method == "GET" and sent.key == KEY and sent.query == {"versionId": [VERSION]}
+    assert sent.headers["x-amz-expected-bucket-owner"] == OWNER
+    assert "x-amz-checksum-mode" not in sent.headers
+    assert "range" not in sent.headers
+    assert digest.sha256 == hashlib.sha256(DATA).hexdigest()
+    assert transport.bodies[0].closed
+
+
+def test_the_client_returns_stored_bytes_unchecked_so_registration_finds_the_mismatch() -> None:
+    wrong = base64.b64encode(zlib.crc32(b"other").to_bytes(4, "big")).decode()
+    headers = {
+        "content-length": str(len(DATA)),
+        "x-amz-checksum-crc32": wrong,
+        "x-amz-checksum-type": "FULL_OBJECT",
+    }
+    reader, _ = _reader(s3_ok(headers, DATA))
+    checksum = S3Checksum("CRC32", "FULL_OBJECT", wrong)
+    assert agreement(checksum, _hash(reader, len(DATA), checksum)) is Agreement.MISMATCH
+
+
+def test_a_body_that_ends_early_is_retried_and_its_body_closed() -> None:
+    reader, transport = _reader(s3_ok({"content-length": str(len(DATA) + 5)}, DATA))
+    with pytest.raises(ReadUnavailable):
+        _hash(reader, len(DATA) + 5)
+    assert transport.bodies[0].closed
+
+
+def test_a_body_longer_than_head_reported_is_an_incomplete_read() -> None:
+    reader, transport = _reader(s3_ok({"content-length": str(len(DATA))}, DATA))
+    with pytest.raises(IncompleteRead):
+        _hash(reader, len(DATA) - 3)
+    assert transport.bodies[0].closed

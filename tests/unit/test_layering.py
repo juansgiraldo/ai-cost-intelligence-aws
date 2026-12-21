@@ -24,7 +24,13 @@ Registration in `ingestion` stands apart from the rest. It imports only the stan
 the stable identity in `normalization.identity` and the source declarations in
 `scenario.declarations`, reaches no network library, and loads no socket when imported: its
 storage and object reads come through protocols that tests fill with in-memory stand-ins.
-Nothing else in the package imports it.
+Nothing else in the package imports it, except `storage`.
+
+The AWS adapters in `storage` implement those protocols for S3 and DynamoDB. They import
+only `ingestion` and the standard library, and reach their clients through the methods
+they call; `storage.clients` alone builds the boto3 clients and may import the optional
+`aws` dependencies. Nothing else in the package imports `storage`, and importing every
+other module of it loads no socket and no AWS library.
 """
 
 import ast
@@ -73,6 +79,9 @@ UI = "ui"
 UI_LIBRARIES = frozenset(["rich"])
 UI_LAYOUT = ("ui/_layout.py", "ui/summary.py", "ui/conversation.py")
 """The ui modules that import Rich when they are imported."""
+STORAGE = "storage"
+STORAGE_CLIENTS = "storage/clients.py"
+AWS_LIBRARIES = frozenset(["boto3", "botocore"])
 INGESTION = "ingestion"
 INGESTION_DEPENDENCIES = frozenset(
     [f"{PACKAGE}.normalization.identity", f"{PACKAGE}.scenario.declarations"]
@@ -107,6 +116,10 @@ def _is_layout(path: Path) -> bool:
     return path.relative_to(SOURCE).as_posix() in UI_LAYOUT
 
 
+def _is_storage_clients(path: Path) -> bool:
+    return path.relative_to(SOURCE).as_posix() == STORAGE_CLIENTS
+
+
 def _allowed(path: Path) -> frozenset[str]:
     """The optional packages a module may import."""
     if _in_agent(path):
@@ -115,6 +128,8 @@ def _allowed(path: Path) -> frozenset[str]:
         return AGENT_LIBRARIES | BEDROCK_LIBRARIES
     if _in_ui(path):
         return UI_LIBRARIES
+    if _is_storage_clients(path):
+        return AWS_LIBRARIES
     return frozenset()
 
 
@@ -329,6 +344,7 @@ def test_only_the_agent_and_the_adapter_import_an_optional_package() -> None:
     agent = {n for path in (SOURCE / AGENT).rglob("*.py") for n in _third_party(path)}
     assert agent == AGENT_LIBRARIES
     assert BEDROCK_LIBRARIES <= set(_third_party(SOURCE / BEDROCK_ADAPTER))
+    assert set(_third_party(SOURCE / STORAGE_CLIENTS)) == AWS_LIBRARIES
 
 
 def test_only_the_command_line_and_the_adapter_import_the_agent() -> None:
@@ -367,22 +383,24 @@ def test_the_command_line_imports_the_analyst_only_inside_functions() -> None:
     assert not [name for name in top if name and name.startswith(f"{PACKAGE}.analyst")]
 
 
-def test_importing_everything_but_the_agent_adapter_and_ui_layout_loads_no_optional_package() -> (
-    None
-):
+def test_importing_everything_but_the_sdk_modules_and_ui_layout_loads_no_optional_package() -> None:
     modules = sorted(
         _module_name(path)
         for path in SOURCE.rglob("*.py")
-        if not _in_agent(path) and not _is_adapter(path) and not _is_layout(path)
+        if not _in_agent(path)
+        and not _is_adapter(path)
+        and not _is_layout(path)
+        and not _is_storage_clients(path)
     )
     assert f"{PACKAGE}.analyst.render" in modules and f"{PACKAGE}.cli" in modules
     assert f"{PACKAGE}.analyst.providers.bedrock_config" in modules
     assert f"{PACKAGE}.ui" in modules and f"{PACKAGE}.ui.labels" in modules
+    assert f"{PACKAGE}.storage.dynamodb" in modules and f"{PACKAGE}.storage.s3" in modules
     script = "\n".join(
         [
             "import importlib, sys",
             *(f"importlib.import_module({name!r})" for name in modules),
-            f"optional = {sorted(AGENT_LIBRARIES | BEDROCK_LIBRARIES | UI_LIBRARIES)!r}",
+            f"optional = {sorted(AGENT_LIBRARIES | BEDROCK_LIBRARIES | UI_LIBRARIES | AWS_LIBRARIES)!r}",
             "print('\\n'.join(sorted(m for m in sys.modules if m.split('.')[0] in optional)))",
         ]
     )
@@ -450,8 +468,74 @@ def test_nothing_else_in_the_package_imports_registration() -> None:
     importers = sorted(
         f"{module} imports {imported}"
         for path in SOURCE.rglob("*.py")
-        if (module := _module_name(path)).split(".")[1:2] != [INGESTION]
+        if (module := _module_name(path)).split(".")[1:2] not in ([INGESTION], [STORAGE])
         for imported in _imports(module, path)
         if imported.split(".")[1:2] == [INGESTION]
     )
     assert not importers, "\n".join(importers)
+
+
+def _storage_modules() -> list[Path]:
+    return sorted((SOURCE / STORAGE).rglob("*.py"))
+
+
+def test_the_adapters_import_only_registration_and_the_standard_library() -> None:
+    found = sorted(
+        f"{_module_name(path)} imports {imported}"
+        for path in _storage_modules()
+        for imported in _imports(_module_name(path), path)
+        if imported.split(".")[1:2] not in ([STORAGE], [INGESTION])
+    )
+    assert not found, "\n".join(found)
+    third_party = {
+        path.name: set(_third_party(path)) for path in _storage_modules() if _third_party(path)
+    }
+    assert third_party == {"clients.py": set(AWS_LIBRARIES)}
+
+
+def test_nothing_else_in_the_package_imports_the_adapters() -> None:
+    importers = sorted(
+        f"{module} imports {imported}"
+        for path in SOURCE.rglob("*.py")
+        if (module := _module_name(path)).split(".")[1:2] != [STORAGE]
+        for imported in _imports(module, path)
+        if imported.split(".")[1:2] == [STORAGE]
+    )
+    assert not importers, "\n".join(importers)
+
+
+def test_only_the_client_module_of_the_adapters_imports_a_network_library() -> None:
+    found = []
+    for path in _storage_modules():
+        for node in ast.walk(ast.parse(path.read_text("utf-8"), filename=str(path))):
+            if isinstance(node, ast.Import):
+                names = [alias.name for alias in node.names]
+            elif isinstance(node, ast.ImportFrom) and not node.level and node.module:
+                names = [node.module]
+            else:
+                continue
+            allowed = AWS_LIBRARIES if _is_storage_clients(path) else frozenset()
+            found += [
+                f"{path.name}: {n}"
+                for n in names
+                if n.split(".")[0] in NETWORK_MODULES and n.split(".")[0] not in allowed
+            ]
+    assert not found, "\n".join(found)
+
+
+def test_importing_the_adapters_but_the_clients_loads_no_socket_or_aws_library() -> None:
+    modules = [_module_name(p) for p in _storage_modules() if not _is_storage_clients(p)]
+    assert f"{PACKAGE}.{STORAGE}.dynamodb" in modules
+    script = "\n".join(
+        [
+            "import importlib, sys",
+            *(f"importlib.import_module({name!r})" for name in modules),
+            "print('\\n'.join(sorted(m for m in sys.modules",
+            "    if m in ('socket', 'ssl') or m.split('.')[0] in ('boto3', 'botocore'))))",
+        ]
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", script], capture_output=True, text=True, check=False
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == ""

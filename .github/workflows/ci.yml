@@ -40,7 +40,7 @@ jobs:
             - name: Check lint and formatting
               run: make check
 
-            - name: Type check the registration package strictly
+            - name: Type check the registration package and its adapters strictly
               run: make typecheck
 
             - name: Run tests
@@ -200,3 +200,57 @@ jobs:
                 AWS_CONFIG_FILE: /nonexistent/aws-config
                 AWS_SHARED_CREDENTIALS_FILE: /nonexistent/aws-credentials
               run: python -m pytest -rs
+
+    aws:
+        name: Storage adapters for S3 and DynamoDB, offline
+        runs-on: ubuntu-latest
+
+        steps:
+            - name: Check out repository
+              uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+            - name: Set up Python
+              uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+              with:
+                python-version: "3.11"
+
+            - name: Install the aws dependencies at their tested versions
+              run: |
+                python -m pip install -c constraints/aws.txt -e ".[dev,aws]"
+                python -m pip check
+
+            - name: Check that no agent, Bedrock or ui dependency is installed
+              run: |
+                python - <<'PY'
+                import importlib.util, sys
+                found = [m for m in ("langgraph", "langchain_core", "langsmith", "ormsgpack",
+                                     "pydantic", "langchain_aws", "rich")
+                         if importlib.util.find_spec(m)]
+                sys.exit(f"agent, Bedrock or ui dependencies are installed: {found}" if found else 0)
+                PY
+
+            - name: Type check the registration package and every adapter strictly
+              run: make typecheck-aws
+
+            # Dummy credentials only, no instance metadata, no AWS configuration files and an
+            # endpoint in the environment that the clients must ignore. Every test also blocks
+            # and records sockets and name lookups, and answers each AWS request from a
+            # stand-in for the HTTP session, so nothing is sent anywhere.
+            - name: Run every test, with the AWS adapter tests required
+              env:
+                REQUIRE_AWS_TESTS: "1"
+                AWS_ACCESS_KEY_ID: AKIATESTNOTAREALKEY0
+                AWS_SECRET_ACCESS_KEY: test-secret-that-must-never-be-printed
+                AWS_EC2_METADATA_DISABLED: "true"
+                AWS_CONFIG_FILE: /nonexistent/aws-config
+                AWS_SHARED_CREDENTIALS_FILE: /nonexistent/aws-credentials
+              run: python -m pytest -rs
+
+            - name: Check that no adapter test was skipped
+              env:
+                REQUIRE_AWS_TESTS: "1"
+              run: |
+                set -o pipefail
+                python -m pytest -p no:cacheprovider -q -rs tests/aws_adapters tests/storage \
+                  | tee aws-tests.txt
+                if grep -Eq "[0-9]+ skipped" aws-tests.txt; then exit 1; fi

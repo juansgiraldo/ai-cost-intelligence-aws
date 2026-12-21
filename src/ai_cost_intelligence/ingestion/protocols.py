@@ -55,6 +55,12 @@ class RegistrationMissing(Exception):
     """An update named an item that does not exist."""
 
 
+class RegistryUnavailable(Exception):
+    """Throttling, a server error or a failed connection: transient, so the operation is
+    retried. A request whose response was lost may have been applied, which every
+    registration operation is written to tolerate."""
+
+
 class ObjectReader(Protocol):
     def head(self, location: ObjectLocation, expected_owner: str) -> HeadFacts:
         """The version's facts, read with checksum mode enabled.
@@ -75,6 +81,7 @@ class Registry(Protocol):
         """Write `item` only if no item has its `object_id`.
 
         Returns None when written, or else the existing item, from the same call.
+        Raises `RegistryUnavailable` on a transient failure.
         """
         ...
 
@@ -86,7 +93,8 @@ class Registry(Protocol):
         """Apply `change` atomically if the item exists and meets every condition.
 
         Returns None when applied, or else the item as it stood when the conditions failed.
-        Raises `RegistrationMissing` when there is no such item.
+        Raises `RegistrationMissing` when there is no such item, and `RegistryUnavailable`
+        on a transient failure.
         """
         ...
 

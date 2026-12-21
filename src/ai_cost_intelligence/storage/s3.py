@@ -1,0 +1,209 @@
+"""The object reader on Amazon S3: version-specific reads that name the bucket owner.
+
+Every request names the version id and the expected bucket owner, so no read ever reaches
+the latest version of a key or a bucket in another account.
+
+- `head` is `HeadObject` with checksum mode enabled. The ETag loses the quotes S3 puts
+  around it, `LastModified` becomes ISO-8601 UTC, and the stored checksum is recorded only
+  when S3 reports exactly one of the five algorithms registration handles, with its type;
+  anything else is reported as no checksum, never guessed.
+- `stream` is `GetObject`, read in chunks of at most the given size and never buffered
+  whole. The returned iterator closes the response body when closed, read or not.
+
+A `HeadObject` response has no body, so S3's 404 cannot say whether the version or the key
+is missing. Only then does the reader make one `GetObject` for the same version, whose
+error body names `NoSuchVersion` or `NoSuchKey`; it closes any body unread. Access denied
+raises `ReadDenied`. Throttling, server errors, failed connections and interrupted reads
+raise `ReadUnavailable`, and so does any other error, so the notification fails and is
+retried, and then dead-lettered if it persists.
+"""
+
+from collections.abc import Iterator
+from datetime import UTC, datetime
+from typing import Any, NoReturn, Protocol
+
+from ai_cost_intelligence.ingestion.checksums import ALGORITHMS, CHECKSUM_TYPES, S3Checksum
+from ai_cost_intelligence.ingestion.protocols import (
+    HeadFacts,
+    KeyNotFound,
+    ObjectLocation,
+    ReadDenied,
+    ReadUnavailable,
+    VersionNotFound,
+)
+from ai_cost_intelligence.storage.errors import error_code
+
+MISSING_VERSION = "NoSuchVersion"
+MISSING_KEY = "NoSuchKey"
+DENIED_CODES = frozenset(
+    [
+        "403",
+        "AccessDenied",
+        "AllAccessDisabled",
+        "ExpiredToken",
+        "InvalidAccessKeyId",
+        "InvalidToken",
+        "SignatureDoesNotMatch",
+    ]
+)
+
+
+class Body(Protocol):
+    def iter_chunks(self, chunk_size: int) -> Iterator[bytes]: ...
+
+    def close(self) -> None: ...
+
+
+class S3Client(Protocol):
+    """The part of a boto3 S3 client the reader uses."""
+
+    @property
+    def exceptions(self) -> Any: ...
+
+    def head_object(self, **parameters: Any) -> dict[str, Any]: ...
+
+    def get_object(self, **parameters: Any) -> dict[str, Any]: ...
+
+
+class Chunks:
+    """A version's bytes in chunks, from one `GetObject` response body."""
+
+    def __init__(self, body: Body, chunk_size: int, transient: tuple[type[BaseException], ...]):
+        self._body = body
+        self._chunks = body.iter_chunks(chunk_size)
+        self._transient = transient
+        self.closed = False
+
+    def __iter__(self) -> "Chunks":
+        return self
+
+    def __next__(self) -> bytes:
+        if self.closed:
+            raise StopIteration
+        try:
+            return next(self._chunks)
+        except StopIteration:
+            raise
+        except self._transient as error:
+            raise ReadUnavailable(f"the read was interrupted: {type(error).__name__}") from error
+
+    def close(self) -> None:
+        if not self.closed:
+            self.closed = True
+            self._body.close()
+
+
+class S3Reader:
+    """The `ObjectReader` protocol on S3.
+
+    `transient` lists the client library's errors for a failed or interrupted connection
+    or read.
+    """
+
+    def __init__(
+        self, client: S3Client, *, transient: tuple[type[BaseException], ...] = ()
+    ) -> None:
+        self._client = client
+        self._transient = transient
+
+    @staticmethod
+    def _parameters(location: ObjectLocation, expected_owner: str) -> dict[str, str]:
+        return {
+            "Bucket": location.bucket,
+            "Key": location.key,
+            "VersionId": location.version_id,
+            "ExpectedBucketOwner": expected_owner,
+        }
+
+    def _call(self, operation: str, location: ObjectLocation, **parameters: Any) -> dict[str, Any]:
+        method = getattr(self._client, operation)
+        try:
+            response: dict[str, Any] = method(**parameters)
+        except self._client.exceptions.ClientError as error:
+            code, _ = error_code(error)
+            if code == MISSING_VERSION:
+                raise VersionNotFound(location.version_id) from None
+            if code == MISSING_KEY:
+                raise KeyNotFound(location.key) from None
+            if code in DENIED_CODES:
+                raise ReadDenied(f"{operation}: {code}") from error
+            if code == "404" and operation == "head_object":
+                raise _Missing from None
+            raise ReadUnavailable(f"{operation}: {code or 'unknown error'}") from error
+        except self._transient as error:
+            raise ReadUnavailable(f"{operation}: {type(error).__name__}") from error
+        answered = response.get("VersionId")
+        if answered is not None and answered != location.version_id:
+            raise ReadUnavailable(f"{operation} answered for another version")
+        return response
+
+    def head(self, location: ObjectLocation, expected_owner: str) -> HeadFacts:
+        parameters = self._parameters(location, expected_owner)
+        try:
+            response = self._call("head_object", location, ChecksumMode="ENABLED", **parameters)
+        except _Missing:
+            self._which_is_missing(location, parameters)
+        size = response.get("ContentLength")
+        etag = response.get("ETag")
+        modified = response.get("LastModified")
+        if not (isinstance(size, int) and isinstance(etag, str) and isinstance(modified, datetime)):
+            raise ReadUnavailable("HeadObject did not report the size, ETag and time")
+        return HeadFacts(
+            size=size,
+            etag=unquoted(etag),
+            last_modified=iso_utc(modified),
+            checksum=reported_checksum(response),
+        )
+
+    def _which_is_missing(self, location: ObjectLocation, parameters: dict[str, str]) -> NoReturn:
+        """Raise `VersionNotFound` or `KeyNotFound` for a 404 from `HeadObject`."""
+        response = self._call("get_object", location, **parameters)
+        body = response.get("Body")
+        if body is not None:
+            body.close()
+        raise ReadUnavailable("HeadObject reported the version missing, but GetObject found it")
+
+    def stream(
+        self, location: ObjectLocation, expected_owner: str, chunk_size: int
+    ) -> Iterator[bytes]:
+        if chunk_size <= 0:
+            raise ValueError("chunk_size must be positive")
+        response = self._call("get_object", location, **self._parameters(location, expected_owner))
+        body = response.get("Body")
+        if body is None:
+            raise ReadUnavailable("GetObject returned no body")
+        return Chunks(body, chunk_size, self._transient)
+
+
+class _Missing(Exception):
+    """`HeadObject` answered 404, which names neither the version nor the key."""
+
+
+def unquoted(etag: str) -> str:
+    """The ETag without the double quotes S3 puts around it."""
+    if len(etag) >= 2 and etag.startswith('"') and etag.endswith('"'):
+        etag = etag[1:-1]
+    if not etag:
+        raise ReadUnavailable("HeadObject reported an empty ETag")
+    return etag
+
+
+def iso_utc(moment: datetime) -> str:
+    if moment.tzinfo is None:
+        raise ReadUnavailable("HeadObject reported a time without a time zone")
+    return moment.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def reported_checksum(response: dict[str, Any]) -> S3Checksum | None:
+    """The stored checksum, when S3 reports exactly one, of a handled algorithm, with a
+    known type; otherwise none."""
+    reported = [
+        name.removeprefix("Checksum")
+        for name, value in response.items()
+        if name.startswith("Checksum") and name != "ChecksumType" and value
+    ]
+    kind = response.get("ChecksumType")
+    if len(reported) != 1 or reported[0] not in ALGORITHMS or kind not in CHECKSUM_TYPES:
+        return None
+    value = response[f"Checksum{reported[0]}"]
+    return S3Checksum(reported[0], kind, value) if isinstance(value, str) else None

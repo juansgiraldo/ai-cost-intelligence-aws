@@ -1,0 +1,24 @@
+# The exact versions the aws CI job installs and tests, on Python 3.11.
+# Install with: python -m pip install -c constraints/aws.txt -e ".[dev,aws]"
+# Regenerate after changing the aws or dev extra, from a fresh Python 3.11 environment
+# installed with constraints/dev.txt and the boto3 and botocore that constraints/bedrock.txt
+# pins, with: python -m pip freeze --exclude-editable
+ast_serialize==0.13.1
+boto3==1.44.21
+botocore==1.44.21
+iniconfig==2.3.1
+jmespath==1.1.0
+librt==0.17.0
+mypy==2.4.1
+mypy_extensions==1.2.0
+packaging==26.4
+pathspec==1.1.1
+pluggy==1.7.0
+Pygments==2.21.0
+pytest==9.2.0
+python-dateutil==2.9.0.post0
+ruff==0.17.6
+s3transfer==0.19.3
+six==1.17.0
+typing_extensions==4.16.0
+urllib3==2.8.0

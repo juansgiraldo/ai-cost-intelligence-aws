@@ -39,6 +39,10 @@ bedrock = [
 ui = [
     "rich>=15,<16"
 ]
+aws = [
+    "boto3>=1.44.21,<2",
+    "botocore>=1.44.21,<2"
+]
 
 [tool.setuptools.packages.find]
 where = ["src"]
@@ -59,7 +63,12 @@ mypy_path = "src"
 warn_redundant_casts = true
 
 [[tool.mypy.overrides]]
-module = ["ai_cost_intelligence.ingestion", "ai_cost_intelligence.ingestion.*"]
+module = [
+    "ai_cost_intelligence.ingestion",
+    "ai_cost_intelligence.ingestion.*",
+    "ai_cost_intelligence.storage",
+    "ai_cost_intelligence.storage.*"
+]
 disallow_any_generics = true
 disallow_subclassing_any = true
 disallow_untyped_calls = true
