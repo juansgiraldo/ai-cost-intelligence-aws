@@ -12,6 +12,7 @@ import json
 import logging
 import subprocess
 import sys
+import traceback
 from importlib.metadata import version
 from pathlib import Path
 
@@ -108,16 +109,16 @@ def _get(version_id: str) -> tuple:
     return s3_ok({"content-length": str(len(DATA)), "x-amz-version-id": version_id}, DATA)
 
 
-def _logged(caplog: pytest.LogCaptureFixture) -> list[dict]:
+def _logged(capsys: pytest.CaptureFixture[str]) -> list[dict]:
+    """Each line written, without the time, level and request id every line carries."""
+    envelope = ("timestamp", "level", "request_id")
     return [
-        json.loads(record.getMessage())
-        for record in caplog.records
-        if record.name == function.__name__
+        {name: value for name, value in line.items() if name not in envelope}
+        for line in _lines(capsys)
     ]
 
 
-def test_a_mixed_batch_registers_what_it_can_and_names_the_rest(caplog, backoff) -> None:
-    caplog.set_level(logging.INFO, logger=function.__name__)
+def test_a_mixed_batch_registers_what_it_can_and_names_the_rest(capsys, backoff) -> None:
     good, slow = _event("gateway/2026/11/03/payload-0001.json"), _event("gateway/slow.json")
     version_id = good["detail"]["object"]["version-id"]
     s3, dynamodb = _wired(
@@ -144,7 +145,7 @@ def test_a_mixed_batch_registers_what_it_can_and_names_the_rest(caplog, backoff)
     item = put.json["Item"]
     assert item["processing_state"] == {"S": "registered"}
     assert item["handler_version"] == {"S": version("ai-cost-intelligence-aws")}
-    logged = _logged(caplog)
+    logged = _logged(capsys)
     assert [(r.get("message_id"), r.get("outcome"), r.get("reason")) for r in logged] == [
         ("m-1", "registered", None),
         ("m-2", "failed", "read_unavailable"),
@@ -192,12 +193,11 @@ def test_the_start_margin_is_the_modeled_allowance_for_one_message() -> None:
     assert shared.start_margin_seconds >= shared.settings.time_margin_seconds
 
 
-def test_an_invocation_that_is_not_an_sqs_batch_fails_whole(caplog) -> None:
-    caplog.set_level(logging.INFO, logger=function.__name__)
+def test_an_invocation_that_is_not_an_sqs_batch_fails_whole(capsys) -> None:
     s3, dynamodb = _wired()
     with pytest.raises(BatchRejected):
         function.handler({"Records": [{"eventSource": "aws:sqs"}]}, Context())
-    assert _logged(caplog) == [
+    assert _logged(capsys) == [
         {"event": "registration_batch_refused", "reason": "missing_message_id"}
     ]
     assert s3.sent == [] and dynamodb.sent == []
@@ -214,14 +214,13 @@ def test_the_clients_are_built_once_per_execution_environment() -> None:
     "variable", ["REGISTRATION_TABLE", "REGISTRATION_ROUTES_FILE", "AWS_REGION"]
 )
 def test_a_missing_setting_fails_the_invocation_and_is_tried_again(
-    monkeypatch, caplog, variable: str
+    monkeypatch, capsys, variable: str
 ) -> None:
-    caplog.set_level(logging.INFO, logger=function.__name__)
     value = function.os.environ[variable]
     monkeypatch.delenv(variable)
     with pytest.raises(function.ConfigurationError, match=variable):
         function.handler({"Records": []}, Context())
-    assert _logged(caplog) == [
+    assert _logged(capsys) == [
         {"event": "registration_configuration_refused", "problem": f"{variable} is not set"}
     ]
     monkeypatch.setenv(variable, value)
@@ -232,8 +231,10 @@ def test_a_missing_setting_fails_the_invocation_and_is_tried_again(
     ("content", "problem"),
     [
         (None, "cannot be read"),
-        (b"{}", "is not a route configuration"),
-        (b"not json", "is not a route configuration"),
+        (b"{}", "does not satisfy the route configuration schema"),
+        (b"not json", "is not valid JSON"),
+        (b'{"schema": 1, "schema": 2}', "repeats a key"),
+        (b'{"schema": 1e999}', "has a number that is not finite"),
     ],
 )
 def test_routes_that_cannot_be_read_fail_the_invocation(configured, content, problem) -> None:
@@ -257,3 +258,112 @@ print(function._wiring is None, "boto3" in sys.modules, "botocore" in sys.module
     )
     assert result.returncode == 0, result.stderr
     assert result.stdout.split() == ["True", "False", "False"]
+
+
+# What the function writes, as CloudWatch receives it
+
+
+def _lines(capsys: pytest.CaptureFixture[str]) -> list[dict]:
+    """Every line the function wrote to standard output, each one JSON object on its own."""
+    out = capsys.readouterr().out
+    lines = out.splitlines()
+    assert out.endswith("\n") and all(line.startswith("{") for line in lines), out
+    return [json.loads(line) for line in lines]
+
+
+def test_each_record_is_written_as_one_json_line_at_its_documented_paths(capsys) -> None:
+    foreign = _event("gateway/a.json")
+    foreign["account"] = "999988887777"
+    _wired()
+    context = Context()
+    context.aws_request_id = "c0ffee00-0000-4000-8000-000000000001"
+    function.handler({"Records": [_record(foreign, "m-1")]}, context)
+    message, batch = _lines(capsys)
+    assert message["event"] == "registration_message"
+    assert (message["outcome"], message["reason"]) == ("dropped", "account_not_bucket_owner")
+    assert message["acknowledged"] is True and message["message_id"] == "m-1"
+    assert batch["event"] == "registration_batch" and batch["records"] == 1
+    for line in (message, batch):
+        assert line["level"] == "INFO"
+        assert line["request_id"] == "c0ffee00-0000-4000-8000-000000000001"
+        assert line["timestamp"].endswith("Z")
+
+
+def test_a_refused_configuration_is_one_json_line_too(capsys, monkeypatch) -> None:
+    monkeypatch.delenv("REGISTRATION_TABLE")
+    with pytest.raises(function.ConfigurationError):
+        function.handler({"Records": []}, Context())
+    (line,) = _lines(capsys)
+    assert line["event"] == "registration_configuration_refused"
+    assert line["level"] == "ERROR" and line["problem"] == "REGISTRATION_TABLE is not set"
+
+
+# Route configurations that cannot be trusted
+
+
+PRIVATE_BUCKET = "private-finance-evidence-4471"
+
+
+def _repeated_owner() -> str:
+    text = json.dumps(ROUTES)
+    good = f'"owner_account": "{OWNER}"'
+    return text.replace(good, f'{good}, "owner_account": "999988887777"', 1)
+
+
+def test_a_repeated_owner_fails_before_any_request_and_a_corrected_file_recovers(
+    configured, capsys
+) -> None:
+    configured.write_text(_repeated_owner(), "utf-8")
+    with pytest.raises(function.ConfigurationError, match="repeats a key"):
+        function.handler({"Records": [_record(_event("gateway/a.json"), "m-1")]}, Context())
+    assert function._wiring is None
+
+    configured.write_text(json.dumps(ROUTES), "utf-8")
+    event = _event("gateway/payload.json")
+    version_id = event["detail"]["object"]["version-id"]
+    s3, dynamodb = _wired(_head(version_id), _get(version_id), dynamodb_answers=(dynamodb_ok(),))
+    assert function.handler({"Records": [_record(event, "m-1")]}, Context()) == {
+        "batchItemFailures": []
+    }
+    assert len(s3.sent) == 2 and len(dynamodb.sent) == 1
+
+
+@pytest.mark.parametrize(
+    "document",
+    [
+        # A route in a bucket the configuration does not list.
+        {**ROUTES, "routes": [{**ROUTES["routes"][0], "bucket": PRIVATE_BUCKET}]},
+        # A bucket whose owner is not an account.
+        {**ROUTES, "buckets": [{"name": PRIVATE_BUCKET, "owner_account": "not-an-account"}]},
+    ],
+)
+def test_a_refused_configuration_exposes_no_value_from_it(configured, capsys, document) -> None:
+    configured.write_text(json.dumps(document), "utf-8")
+    with pytest.raises(function.ConfigurationError) as refused:
+        function.handler({"Records": []}, Context())
+    formatted = "".join(traceback.format_exception(refused.value))
+    written = capsys.readouterr().out
+    for value in (PRIVATE_BUCKET, OWNER, "not-an-account", "gateway/"):
+        assert value not in formatted and value not in written
+    assert refused.value.__cause__ is None and refused.value.__context__ is None
+    assert "REGISTRATION_ROUTES_FILE" in str(refused.value)
+
+
+def test_records_are_not_also_passed_to_the_runtime_s_own_handler(capsys) -> None:
+    """Lambda's runtime installs its handler on the root logger; a record passed to it too
+    would reach CloudWatch a second time, prefixed and no longer one JSON object."""
+    seen: list[str] = []
+
+    class Root(logging.Handler):
+        def emit(self, record: logging.LogRecord) -> None:
+            seen.append(record.name)
+
+    root = Root()
+    logging.getLogger().addHandler(root)
+    try:
+        _wired()
+        function.handler({"Records": []}, Context())
+    finally:
+        logging.getLogger().removeHandler(root)
+    assert function.__name__ not in seen
+    assert [line["event"] for line in _lines(capsys)] == ["registration_batch"]
