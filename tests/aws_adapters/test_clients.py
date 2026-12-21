@@ -18,7 +18,7 @@ from ai_cost_intelligence.ingestion.memory import FixedBudget, FixedClock
 from ai_cost_intelligence.ingestion.protocols import ReadUnavailable
 from ai_cost_intelligence.ingestion.registration import Outcome, Services, Settings, register
 from ai_cost_intelligence.ingestion.routes import load_routes
-from ai_cost_intelligence.storage import clients
+from ai_cost_intelligence.storage import clients, timing
 from ai_cost_intelligence.storage.attributes import item_from_wire
 
 SAMPLES = Path(__file__).parents[1] / "fixtures" / "source-samples" / "s3-eventbridge"
@@ -27,8 +27,8 @@ SAMPLES = Path(__file__).parents[1] / "fixtures" / "source-samples" / "s3-eventb
 @pytest.mark.parametrize(
     ("build", "connect", "read", "attempts"),
     [
-        (clients.s3_client, 5, 10, 2),
-        (clients.dynamodb_client, 2, 4, 3),
+        (clients.s3_client, 2, 5, 2),
+        (clients.dynamodb_client, 2, 4, 2),
     ],
 )
 def test_each_client_has_explicit_timeouts_bounded_retries_and_no_checksum_validation(
@@ -45,18 +45,29 @@ def test_each_client_has_explicit_timeouts_bounded_retries_and_no_checksum_valid
     assert client.meta.endpoint_url.endswith("eu-central-1.amazonaws.com")
 
 
-def test_the_margin_covers_a_stalled_chunk_and_two_registry_writes() -> None:
-    """The arithmetic behind the timeouts: the 60-second margin must cover one chunk read
-    that stalls until its read timeout, and two registry writes that use every attempt,
-    with botocore's standard backoff of at most 2**attempt seconds between them."""
-    write = sum(
-        clients.DYNAMODB_CONNECT_TIMEOUT_SECONDS + clients.DYNAMODB_READ_TIMEOUT_SECONDS
-        for _ in range(clients.DYNAMODB_MAX_ATTEMPTS)
-    ) + sum(2**attempt for attempt in range(clients.DYNAMODB_MAX_ATTEMPTS - 1))
-    assert (
-        clients.S3_READ_TIMEOUT_SECONDS + 2 * write
-        < Settings(handler_version="t").time_margin_seconds
-    )
+@pytest.mark.parametrize("build", [clients.s3_client, clients.dynamodb_client])
+def test_building_a_client_resolves_credentials_from_the_standard_chain(build) -> None:
+    """Credentials are looked up while the client is built, here from the environment the
+    tests set, before any request; nothing is sent and nothing is contacted."""
+    client = build("eu-central-1")
+    credentials = client._request_signer._credentials
+    assert credentials is not None
+    assert credentials.access_key == "AKIATESTNOTAREALKEY0"
+    assert credentials.method == "env"
+
+
+def test_the_timing_model_uses_botocore_s_own_backoff_limits() -> None:
+    from botocore.retries.standard import ExponentialBackoff
+
+    assert ExponentialBackoff._MAX_BACKOFF == timing.MAX_BACKOFF_SECONDS
+    assert ExponentialBackoff._RETRY_AFTER_MAX_ADDITIONAL == timing.RETRY_AFTER_EXTRA_SECONDS
+    base = ExponentialBackoff._DEFAULT_BACKOFF_CONFIG["throttling_base_scale"]
+    assert base == timing.THROTTLING_BASE_SECONDS
+    configs = [
+        ExponentialBackoff._DEFAULT_BACKOFF_CONFIG,
+        *ExponentialBackoff._SERVICE_BACKOFF_CONFIG.values(),
+    ]
+    assert max(scale for config in configs for scale in config.values()) == base
 
 
 def test_building_the_reader_and_registry_sends_nothing() -> None:

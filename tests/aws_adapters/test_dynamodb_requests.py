@@ -131,12 +131,12 @@ def test_a_consistent_read_returns_the_item_or_none() -> None:
         aws.ReadTimeoutError(endpoint_url="https://dynamodb.eu-west-1.amazonaws.com"),
     ],
 )
-def test_transient_failures_are_retried_three_times_then_reported(answer, backoff) -> None:
+def test_transient_failures_are_tried_twice_then_reported(answer, backoff) -> None:
     registry, transport = _registry(answer, answer, answer)
     with pytest.raises(RegistryUnavailable):
         registry.put_new(ITEM)
-    assert len(transport.sent) == clients.DYNAMODB_MAX_ATTEMPTS == 3
-    assert len(backoff) == 2
+    assert len(transport.sent) == clients.DYNAMODB_MAX_ATTEMPTS == 2
+    assert len(backoff) == 1 and len(transport.planned) == 1
 
 
 def test_a_transient_failure_then_success_is_not_reported(backoff) -> None:

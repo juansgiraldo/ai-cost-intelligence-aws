@@ -107,9 +107,11 @@ def dynamodb_ok(body: dict | None = None) -> tuple[int, dict, bytes]:
     return 200, JSON, json.dumps(body or {}).encode("utf-8")
 
 
-def dynamodb_error(code: str, status: int = 400, **members: Any) -> tuple[int, dict, bytes]:
+def dynamodb_error(
+    code: str, status: int = 400, *, headers: dict[str, str] | None = None, **members: Any
+) -> tuple[int, dict, bytes]:
     body = {"__type": f"com.amazonaws.dynamodb.v20120810#{code}", "message": "detail", **members}
-    return status, JSON, json.dumps(body).encode("utf-8")
+    return status, {**JSON, **(headers or {})}, json.dumps(body).encode("utf-8")
 
 
 # S3 answers, in its REST XML protocol.
@@ -119,12 +121,15 @@ def s3_ok(headers: dict[str, str], body: bytes = b"") -> tuple[int, dict, bytes]
     return 200, {"x-amz-request-id": "req-0001", **headers}, body
 
 
-def s3_error(code: str, status: int) -> tuple[int, dict, bytes]:
+def s3_error(
+    code: str, status: int, *, headers: dict[str, str] | None = None
+) -> tuple[int, dict, bytes]:
     body = (
         '<?xml version="1.0" encoding="UTF-8"?>'
         f"<Error><Code>{code}</Code><Message>detail</Message><RequestId>req-0002</RequestId></Error>"
     ).encode()
-    return status, {"content-type": "application/xml", "x-amz-request-id": "req-0002"}, body
+    answer = {"content-type": "application/xml", "x-amz-request-id": "req-0002", **(headers or {})}
+    return status, answer, body
 
 
 def s3_status(status: int) -> tuple[int, dict, bytes]:

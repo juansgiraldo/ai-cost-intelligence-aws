@@ -20,7 +20,7 @@ check:
 STORAGE_WITHOUT_SDK = -m ai_cost_intelligence.storage \
 	-m ai_cost_intelligence.storage.attributes -m ai_cost_intelligence.storage.dynamodb \
 	-m ai_cost_intelligence.storage.errors -m ai_cost_intelligence.storage.expressions \
-	-m ai_cost_intelligence.storage.s3
+	-m ai_cost_intelligence.storage.s3 -m ai_cost_intelligence.storage.timing
 
 typecheck:
 	python -m mypy -p ai_cost_intelligence.ingestion $(STORAGE_WITHOUT_SDK)

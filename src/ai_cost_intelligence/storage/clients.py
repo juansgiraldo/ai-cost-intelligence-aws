@@ -1,20 +1,19 @@
 """The boto3 clients behind the S3 reader and the DynamoDB registry.
 
 This is the only module in the package that imports boto3 or botocore, from the optional
-`aws` extra. Creating a client sends nothing: credentials come from AWS's standard chain
-when the first request is signed, for the Region given, and endpoint URLs configured in
-the environment are ignored. S3 requests go to the Region's own endpoint, us-east-1
+`aws` extra. Creating a client sends no request to S3 or DynamoDB, but it does resolve
+credentials, through AWS's standard provider chain: the environment, the shared
+configuration and credential files, and, where configured, a container or instance
+metadata endpoint, which is a network call. In Lambda the credentials come from the
+environment. The offline tests supply dummy credentials in the environment and disable the
+metadata endpoint, so building a client there contacts nothing. Endpoint URLs configured
+in the environment are ignored, and S3 requests go to the Region's own endpoint, us-east-1
 included, rather than to the global one.
 
 Each client has explicit connect and read timeouts and a bounded number of attempts in
 botocore's standard retry mode, because the registration time margin is cooperative: it
-is checked between reads and cannot interrupt a call that is already blocked. The values
-are chosen so that the 60-second margin covers one chunk read that stalls until its read
-timeout (10 seconds) and then two registry writes that each use every attempt (3 attempts
-of at most 2 + 4 seconds, with backoff, about 21 seconds each). Opening a stream that
-stalls as well can exceed the margin; the function's own timeout then ends the invocation
-and the notification is retried, so nothing is lost. These timeouts are proposals until
-they are validated on AWS.
+is checked between reads and cannot interrupt a call that is already blocked. The values,
+and what they do and do not bound, are in `storage.timing`.
 
 Response checksum validation is limited to requests that ask for it, so a `GetObject`
 returns the stored bytes as they are and registration itself compares them with the
@@ -28,13 +27,14 @@ from botocore.config import Config  # type: ignore[import-untyped]
 
 from ai_cost_intelligence.storage.dynamodb import DynamoClient, DynamoRegistry
 from ai_cost_intelligence.storage.s3 import S3Client, S3Reader
-
-S3_CONNECT_TIMEOUT_SECONDS = 5
-S3_READ_TIMEOUT_SECONDS = 10
-S3_MAX_ATTEMPTS = 2
-DYNAMODB_CONNECT_TIMEOUT_SECONDS = 2
-DYNAMODB_READ_TIMEOUT_SECONDS = 4
-DYNAMODB_MAX_ATTEMPTS = 3
+from ai_cost_intelligence.storage.timing import (
+    DYNAMODB_CONNECT_TIMEOUT_SECONDS,
+    DYNAMODB_MAX_ATTEMPTS,
+    DYNAMODB_READ_TIMEOUT_SECONDS,
+    S3_CONNECT_TIMEOUT_SECONDS,
+    S3_MAX_ATTEMPTS,
+    S3_READ_TIMEOUT_SECONDS,
+)
 
 TRANSIENT_ERRORS: tuple[type[BaseException], ...] = (
     aws.ConnectionError,
