@@ -25,10 +25,10 @@ timeout is registered once. The log carries what happened to each message and ne
 message body, the object key or bytes, or the text of an error.
 """
 
-import json
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 
+from ai_cost_intelligence.ingestion import strict_json
 from ai_cost_intelligence.ingestion.checksums import IncompleteRead
 from ai_cost_intelligence.ingestion.events import InvalidEvent
 from ai_cost_intelligence.ingestion.protocols import (
@@ -38,8 +38,11 @@ from ai_cost_intelligence.ingestion.protocols import (
     RegistryUnavailable,
 )
 from ai_cost_intelligence.ingestion.registration import Services, register
+from ai_cost_intelligence.ingestion.strict_json import StrictJsonError
 
 SQS_EVENT_SOURCE = "aws:sqs"
+MAX_RECEIVE_COUNT_DIGITS = 9
+"""A receive count with more digits is not plausible and is left out of the log."""
 
 NOT_STARTED = "not_started"
 FAILED = "failed"
@@ -136,14 +139,18 @@ class BatchResult:
         return {"batchItemFailures": [{"itemIdentifier": m} for m in self.failed]}
 
     def log_record(self) -> dict[str, object]:
+        """The batch's totals. Every count but `retried_message_ids` counts records, so a
+        message the batch carries twice counts twice; `retried_message_ids` counts the
+        distinct ids the response names."""
         counts: dict[str, int] = {}
         for message in self.messages:
             counts[message.outcome] = counts.get(message.outcome, 0) + 1
         return {
             "event": "registration_batch",
-            "messages": len(self.messages),
-            "acknowledged": sum(1 for m in self.messages if m.acknowledged),
-            "retried": len(self.failed),
+            "records": len(self.messages),
+            "acknowledged_records": sum(1 for m in self.messages if m.acknowledged),
+            "retried_records": sum(1 for m in self.messages if not m.acknowledged),
+            "retried_message_ids": len(self.failed),
             "outcomes": dict(sorted(counts.items())),
         }
 
@@ -167,41 +174,40 @@ def read_batch(event: object) -> tuple[Message, ...]:
 
 
 def _receive_count(record: Mapping[object, object]) -> int | None:
+    """SQS's approximate receive count, or None when it is absent or not a plausible count.
+    It is telemetry only, so nothing about it may refuse the batch: the text is checked
+    before it is converted."""
     attributes = record.get("attributes")
     if not isinstance(attributes, Mapping):
         return None
     count = attributes.get("ApproximateReceiveCount")
-    if isinstance(count, str) and count.isascii() and count.isdigit():
+    if (
+        isinstance(count, str)
+        and 0 < len(count) <= MAX_RECEIVE_COUNT_DIGITS
+        and count.isascii()
+        and count.isdigit()
+    ):
         return int(count)
     return None
 
 
 def decode_body(body: object) -> Mapping[str, object]:
-    """The JSON object a message body holds. A body that is not text, not valid JSON, not an
-    object, or that repeats a key or uses a non-finite number is refused, since which value
-    is meant cannot be known."""
+    """The JSON object a message body holds, read by `strict_json`. A body that is not text,
+    not one JSON object, or that repeats a key or has a number that is not finite anywhere,
+    even in a field registration ignores, is refused, since which value is meant cannot be
+    known."""
     if not isinstance(body, str):
         raise MalformedMessage("the body is not text")
+    problem: str | None = None
     try:
-        decoded = json.loads(body, object_pairs_hook=_unique, parse_constant=_no_constant)
-    except (ValueError, RecursionError):
-        raise MalformedMessage("the body is not well-formed JSON") from None
+        decoded = strict_json.loads(body)
+    except StrictJsonError as error:
+        problem = error.problem
+    if problem is not None:
+        raise MalformedMessage(f"the body {problem}")
     if not isinstance(decoded, dict):
         raise MalformedMessage("the body is not a JSON object")
     return decoded
-
-
-def _unique(pairs: list[tuple[str, object]]) -> dict[str, object]:
-    decoded: dict[str, object] = {}
-    for name, value in pairs:
-        if name in decoded:
-            raise ValueError("a key is repeated")
-        decoded[name] = value
-    return decoded
-
-
-def _no_constant(name: str) -> object:
-    raise ValueError(f"{name} is not a JSON number")
 
 
 def process_batch(

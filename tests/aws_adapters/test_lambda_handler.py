@@ -151,7 +151,7 @@ def test_a_mixed_batch_registers_what_it_can_and_names_the_rest(caplog, backoff)
         ("m-3", "failed", "malformed_message"),
         (None, None, None),
     ]
-    assert logged[-1]["event"] == "registration_batch" and logged[-1]["retried"] == 2
+    assert logged[-1]["event"] == "registration_batch" and logged[-1]["retried_message_ids"] == 2
     text = json.dumps(logged)
     for secret in ("payload-0001", "slow.json", "gateway/", DATA.decode()):
         assert secret not in text

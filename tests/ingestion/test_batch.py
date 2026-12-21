@@ -124,9 +124,10 @@ def test_each_message_is_registered_on_its_own_and_only_failures_are_retried() -
     assert [r["message_id"] for r in log.messages()] == ["m-1", "m-2", "m-3", "m-4"]
     assert log.records[-1] == {
         "event": "registration_batch",
-        "messages": 4,
-        "acknowledged": 2,
-        "retried": 2,
+        "records": 4,
+        "acknowledged_records": 2,
+        "retried_records": 2,
+        "retried_message_ids": 2,
         "outcomes": {"dropped": 1, "failed": 2, "registered": 1},
     }
 
@@ -527,3 +528,94 @@ def test_a_receive_count_that_is_not_a_count_is_left_out(count) -> None:
     record["attributes"]["ApproximateReceiveCount"] = count
     (message,) = read_batch(_batch(record))
     assert message.receive_count is None
+
+
+# Numbers that are not finite, wherever they are written
+
+
+def _with_number(event: dict, number: str, where: str) -> str:
+    """The event as a body, with `number` written as JSON text at `where`."""
+    marker = 987654.321
+    if where == "size":
+        event["detail"]["object"]["size"] = marker
+    elif where == "ignored":
+        event["detail"]["unused"] = {"deep": [1, marker]}
+    else:
+        event["unused"] = marker
+    body = json.dumps(event)
+    assert str(marker) in body
+    return body.replace(str(marker), number)
+
+
+@pytest.mark.parametrize("number", ["1e999", "-1e999", "1E400", "-0.1e1000"])
+@pytest.mark.parametrize("where", ["size", "ignored", "top"])
+def test_a_number_that_overflows_is_malformed_and_its_neighbours_register(number, where) -> None:
+    world = World()
+    before, overflowing, after = (
+        world.store(BEDROCK_KEY.replace("9f2c", name), DATA) for name in ("0001", "0002", "0003")
+    )
+    batch = _batch(
+        _record(world.event(before), "m-1"),
+        _record(_with_number(world.event(overflowing), number, where), "m-2"),
+        _record(world.event(after), "m-3"),
+    )
+    result = _process(world, batch)
+    assert _outcomes(result) == {
+        "m-1": (True, "registered", None),
+        "m-2": (False, "failed", "malformed_message"),
+        "m-3": (True, "registered", None),
+    }
+    assert world.reader.heads == 2
+    assert len(world.memory.items()) == 2
+
+
+@pytest.mark.parametrize("number", ["0", "-0.0", "1.5e3", "12345678901234567890", "2.5E-3"])
+def test_finite_numbers_are_kept_where_they_are_ignored(number: str) -> None:
+    world = World()
+    location = world.store(BEDROCK_KEY, DATA)
+    body = _with_number(world.event(location), number, "ignored")
+    assert _outcomes(_process(world, _batch(_record(body, "m-1")))) == {
+        "m-1": (True, "registered", None)
+    }
+
+
+# Optional telemetry
+
+
+@pytest.mark.parametrize("count", ["9" * 5000, "1" + "0" * 40, "12345678901"])
+def test_a_receive_count_that_is_too_large_is_left_out_and_the_batch_still_registers(count):
+    world = World()
+    first, second = world.store(BEDROCK_KEY, DATA), world.store(OTHER_KEY, DATA)
+    log = Logged()
+    batch = _batch(
+        _record(world.event(first), "m-1"),
+        _record(world.event(second), "m-2", receive_count=count),
+    )
+    result = _process(world, batch, log)
+    assert _outcomes(result) == {
+        "m-1": (True, "registered", None),
+        "m-2": (True, "registered", None),
+    }
+    assert [m.receive_count for m in result.messages] == [1, None]
+    assert "receive_count" not in log.messages()[1]
+
+
+# Counting a batch
+
+
+def test_the_batch_counts_records_and_retried_message_ids_apart() -> None:
+    world = World()
+    failing, healthy = world.store(BEDROCK_KEY, DATA), world.store(OTHER_KEY, DATA)
+    world.reader.unavailable.add(failing)
+    record = _record(world.event(failing), "m-1")
+    log = Logged()
+    result = _process(world, _batch(record, record, _record(world.event(healthy), "m-2")), log)
+    assert result.response() == {"batchItemFailures": [{"itemIdentifier": "m-1"}]}
+    assert log.records[-1] == {
+        "event": "registration_batch",
+        "records": 3,
+        "acknowledged_records": 1,
+        "retried_records": 2,
+        "retried_message_ids": 1,
+        "outcomes": {"failed": 2, "registered": 1},
+    }
