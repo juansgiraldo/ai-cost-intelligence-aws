@@ -23,6 +23,8 @@ class FailingTable(ReferenceTable):
         super().__init__()
         self.failures: list[tuple[str, BaseException]] = []
         self.drop_old_item = False
+        self.after_failed_put: list[dict] = []
+        """Updates applied by another writer just after a put fails, before it answers."""
 
     def _maybe_fail(self, operation: str) -> None:
         for index, (name, error) in enumerate(self.failures):
@@ -37,6 +39,10 @@ class FailingTable(ReferenceTable):
         except ClientError as error:
             if self.drop_old_item:
                 error.response.pop("Item", None)
+            for intervening in self.after_failed_put:
+                super().update_item(**intervening)
+                self.requests.pop()  # another writer's request, not the registry's
+            self.after_failed_put.clear()
             raise
 
     def get_item(self, **request):
@@ -83,13 +89,47 @@ def test_a_failed_put_returns_the_existing_item_from_the_same_call() -> None:
     assert [name for name, _ in table.requests] == ["put_item", "put_item"]
 
 
-def test_a_failed_put_without_the_old_item_falls_back_to_a_consistent_read() -> None:
+def _intervening_update(table: FailingTable) -> dict:
+    """Another writer's update of the item to `state_version` 1."""
+    return {
+        "TableName": table.name,
+        "Key": {"object_id": {"S": "obj"}},
+        "UpdateExpression": "SET #v = :v",
+        "ExpressionAttributeNames": {"#v": "state_version"},
+        "ExpressionAttributeValues": {":v": {"N": "1"}},
+    }
+
+
+def test_a_failed_put_without_the_old_item_is_unavailable_and_reads_nothing() -> None:
+    """Only the item the failed call itself returns describes what the put failed against,
+    so a failure without it is reported as transient and nothing else is read."""
     registry, table = _registry()
     registry.put_new(ITEM)
     table.drop_old_item = True
+    with pytest.raises(RegistryUnavailable):
+        registry.put_new({**ITEM, "review_hold": True})
+    assert [name for name, _ in table.requests] == ["put_item", "put_item"]
+
+
+def test_an_intervening_write_never_stands_in_for_the_item_a_put_failed_against() -> None:
+    registry, table = _registry()
+    registry.put_new(ITEM)
+    table.drop_old_item = True
+    table.after_failed_put.append(_intervening_update(table))
+    with pytest.raises(RegistryUnavailable):
+        registry.put_new({**ITEM, "review_hold": True})
+    assert table.plain()["obj"]["state_version"] == 1
+    assert "get_item" not in [name for name, _ in table.requests]
+
+
+def test_the_item_a_failed_put_returns_is_the_one_it_failed_against() -> None:
+    """With the old item in the failure, a write that follows it changes nothing returned."""
+    registry, table = _registry()
+    registry.put_new(ITEM)
+    table.after_failed_put.append(_intervening_update(table))
     assert registry.put_new({**ITEM, "review_hold": True}) == ITEM
-    assert [name for name, _ in table.requests] == ["put_item", "put_item", "get_item"]
-    assert table.requests[-1][1]["ConsistentRead"] is True
+    assert table.plain()["obj"]["state_version"] == 1
+    assert [name for name, _ in table.requests] == ["put_item", "put_item"]
 
 
 def test_a_failed_update_returns_the_item_without_a_second_read() -> None:

@@ -4,7 +4,9 @@ Each operation is one single-item request, so it is atomic as the in-memory regi
 
 - `put_new` is a `PutItem` conditional on `attribute_not_exists(object_id)`. When the
   condition fails, `ReturnValuesOnConditionCheckFailure: ALL_OLD` returns the existing item
-  in the same call; a consistent `GetItem` is the fallback should it be missing.
+  in the same call. That item is the only one that shows what the put failed against: a
+  separate read could return a later write, so a failure without it raises
+  `RegistryUnavailable` and the notification is retried, and nothing else is read.
 - `get` is a strongly consistent `GetItem`.
 - `update` is one `UpdateItem` with the expressions `expressions.update_parameters` builds,
   and `ALL_OLD` on a failed condition, so the item is returned as it stood when the
@@ -117,12 +119,11 @@ class DynamoRegistry:
                 **put_new_parameters(),
             )
         except _ConditionFailed as failed:
-            if failed.item is not None:
-                return failed.item
-            existing = self.get(object_id)
-            if existing is None:
-                raise RegistryUnavailable("the existing item could not be read") from None
-            return existing
+            if failed.item is None:
+                raise RegistryUnavailable(
+                    "PutItem failed its condition without returning the existing item"
+                ) from None
+            return failed.item
         return None
 
     def get(self, object_id: str) -> Item | None:

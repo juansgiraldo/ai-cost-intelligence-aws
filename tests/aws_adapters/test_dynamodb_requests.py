@@ -60,19 +60,19 @@ def test_a_failed_put_returns_the_existing_item_parsed_from_the_error() -> None:
     assert len(transport.sent) == 1
 
 
-def test_a_failed_put_without_the_item_reads_it_consistently() -> None:
+def test_a_failed_put_without_the_item_is_unavailable_and_reads_nothing() -> None:
+    """A newer item, as a read after another writer's update would return, is never sent
+    for: only the failed call's own item describes what the put failed against."""
+    newer = {**ITEM, "state_version": 1}
     registry, transport = _registry(
         dynamodb_error("ConditionalCheckFailedException"),
-        dynamodb_ok({"Item": item_to_wire(ITEM)}),
+        dynamodb_ok({"Item": item_to_wire(newer)}),
     )
-    assert registry.put_new(ITEM) == ITEM
-    get = transport.sent[1]
-    assert get.target == "DynamoDB_20120810.GetItem"
-    assert get.json == {
-        "TableName": TABLE,
-        "Key": {"object_id": {"S": "obj"}},
-        "ConsistentRead": True,
-    }
+    with pytest.raises(RegistryUnavailable):
+        registry.put_new(ITEM)
+    (sent,) = transport.sent
+    assert sent.target == "DynamoDB_20120810.PutItem"
+    assert len(transport.planned) == 1
 
 
 def test_a_conflict_update_is_sent_as_translated_and_a_failure_returns_the_item() -> None:

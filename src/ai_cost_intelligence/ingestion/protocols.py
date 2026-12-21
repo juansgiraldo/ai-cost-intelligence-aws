@@ -80,8 +80,9 @@ class Registry(Protocol):
     def put_new(self, item: Item) -> Item | None:
         """Write `item` only if no item has its `object_id`.
 
-        Returns None when written, or else the existing item, from the same call.
-        Raises `RegistryUnavailable` on a transient failure.
+        Returns None when written, or else the existing item as the same call found it,
+        never one read afterwards. Raises `RegistryUnavailable` on a transient failure, and
+        when the call cannot return the existing item.
         """
         ...
 
