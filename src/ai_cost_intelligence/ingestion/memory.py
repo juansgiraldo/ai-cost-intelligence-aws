@@ -4,16 +4,20 @@ They implement the protocols in `ingestion.protocols` with the same semantics re
 relies on: a conditional put that returns the existing item, and single-item updates applied
 atomically, all conditions together, or not at all. The registry refuses any attribute that
 is an empty string or of a type an item cannot hold, and any update that touches an identity
-field or `discovered_at`, so tests catch a registration that would break either rule.
+field or `discovered_at`, so tests catch a registration that would break either rule. The
+empty-string rule is registration's own: DynamoDB accepts an empty string outside a key,
+but registration always omits an absent value and gives its reason. It
+refuses what DynamoDB refuses too: an entry set in an attribute that is not a map, and a
+number added to an attribute that is not a number. Items are copied map by map on the way
+in and out, so no two attributes ever share a map, as in a store that serializes them.
 """
 
-import copy
 import threading
 from collections.abc import Iterator
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 
-from ai_cost_intelligence.ingestion.checksums import S3Checksum
+from ai_cost_intelligence.ingestion.checksums import S3Checksum, UnrecordedChecksum
 from ai_cost_intelligence.ingestion.protocols import (
     HeadFacts,
     KeyNotFound,
@@ -24,6 +28,7 @@ from ai_cost_intelligence.ingestion.protocols import (
     VersionNotFound,
 )
 from ai_cost_intelligence.ingestion.records import (
+    Attribute,
     Item,
     Update,
     check_attributes,
@@ -45,6 +50,7 @@ class StoredObject:
     etag: str = "d41d8cd98f00b204e9800998ecf8427e"
     last_modified: str = "2026-11-03T10:15:00Z"
     checksum: S3Checksum | None = None
+    unrecorded: UnrecordedChecksum | None = None
     served: bytes | None = None
 
 
@@ -89,6 +95,7 @@ class MemoryReader:
             etag=stored.etag,
             last_modified=stored.last_modified,
             checksum=stored.checksum,
+            unrecorded=stored.unrecorded,
         )
 
     def stream(
@@ -107,6 +114,18 @@ class MemoryReader:
             yield data[start : start + chunk_size]
 
 
+def _fresh(value: Attribute) -> Attribute:
+    """A copy in which every map is a new one, as a stored and reread item is: unlike
+    `copy.deepcopy`, two attributes that held the same map object never share it."""
+    if isinstance(value, dict):
+        return {key: _fresh(inner) for key, inner in value.items()}
+    return value
+
+
+def _fresh_item(item: Item) -> Item:
+    return {name: _fresh(value) for name, value in item.items()}
+
+
 class MemoryRegistry:
     """Items by `object_id`. Every operation runs under one lock, so each is atomic."""
 
@@ -123,15 +142,15 @@ class MemoryRegistry:
         with self._lock:
             existing = self._items.get(object_id)
             if existing is not None:
-                return copy.deepcopy(existing)
-            self._items[object_id] = copy.deepcopy(item)
+                return _fresh_item(existing)
+            self._items[object_id] = _fresh_item(item)
             self.writes += 1
             return None
 
     def get(self, object_id: str) -> Item | None:
         with self._lock:
             item = self._items.get(object_id)
-            return copy.deepcopy(item) if item is not None else None
+            return _fresh_item(item) if item is not None else None
 
     def update(self, object_id: str, change: Update) -> Item | None:
         with self._lock:
@@ -139,18 +158,20 @@ class MemoryRegistry:
             if current is None:
                 raise RegistrationMissing(object_id)
             if not all(satisfied(current, condition) for condition in change.conditions):
-                return copy.deepcopy(current)
-            updated = copy.deepcopy(current)
+                return _fresh_item(current)
+            updated = _fresh_item(current)
             for name, value in change.set:
-                updated[name] = copy.deepcopy(value)
+                updated[name] = _fresh(value)
             for name, key, value in change.entries:
                 entries = mapping(updated, name)
                 if entries is None:
                     raise ValueError(f"cannot set an entry in {name!r}, which is not a map")
-                entries[key] = copy.deepcopy(value)
+                entries[key] = _fresh(value)
             for name in change.remove:
                 updated.pop(name, None)
             for name, amount in change.add:
+                if name in updated and number(updated, name) is None:
+                    raise ValueError(f"cannot add to {name!r}, which is not a number")
                 updated[name] = (number(updated, name) or 0) + amount
             check_attributes(updated)
             self._items[object_id] = updated
@@ -159,7 +180,7 @@ class MemoryRegistry:
 
     def items(self) -> dict[str, Item]:
         with self._lock:
-            return copy.deepcopy(self._items)
+            return {object_id: _fresh_item(item) for object_id, item in self._items.items()}
 
 
 class FixedClock:

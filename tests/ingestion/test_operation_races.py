@@ -230,7 +230,7 @@ def test_a_losing_completion_skips_a_mismatch_already_recorded() -> None:
     stored = world.reader.objects[location]
     stored.served = OTHER
     candidate = world.prepare(world.event(location))
-    assert candidate.mismatch is not None
+    assert candidate.finding is not None
     world.commit(candidate)
     assert _fields(world.item(object_id)) == ["s3_checksum"]
 

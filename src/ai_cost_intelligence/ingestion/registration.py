@@ -17,6 +17,7 @@ from datetime import UTC
 from enum import StrEnum
 
 from ai_cost_intelligence.ingestion.checksums import (
+    NOT_REPORTED,
     Deferred,
     Digest,
     agreement,
@@ -29,7 +30,7 @@ from ai_cost_intelligence.ingestion.events import (
     bucket_arn,
     parse_event,
 )
-from ai_cost_intelligence.ingestion.facts import compare_facts, mismatch
+from ai_cost_intelligence.ingestion.facts import ambiguity, compare_facts, mismatch
 from ai_cost_intelligence.ingestion.identity import object_identity
 from ai_cost_intelligence.ingestion.protocols import (
     Budget,
@@ -61,7 +62,6 @@ MIB = 1024 * 1024
 VERSION_NOT_FOUND = "version_not_found"
 KEY_NOT_FOUND = "key_not_found"
 VERSION_NOT_READ = "version_not_read"
-NOT_REPORTED = "not_reported"
 DIGEST_DEFERRED = "digest_deferred"
 ROUTE_MATCHED = "route_matched"
 
@@ -139,11 +139,12 @@ class Unread:
 
 @dataclass(frozen=True)
 class Candidate:
-    """The item a notification would register, and the checksum mismatch it found, if any."""
+    """The item a notification would register, and what it found about the stored version's
+    checksum, if anything: a mismatch with the bytes, or an ambiguous report."""
 
     object_id: str
     item: Item
-    mismatch: Conflict | None
+    finding: Conflict | None
 
 
 def register(event: Mapping[str, object], services: Services) -> Result:
@@ -231,7 +232,9 @@ def unread_fields(event: ObjectCreated) -> Item:
 
 def read_fields(observation: Read, *, source: str, at: str) -> tuple[Item, Conflict | None]:
     """The fact and digest attributes a read establishes, with absent ones given a reason,
-    and the checksum mismatch it found, if any."""
+    and what it found about the checksum, if anything: a mismatch between the reported
+    checksum and the bytes, or a report of more than one checksum. Only one can occur, since
+    an ambiguous report records no checksum to compare."""
     fields: Item = {}
     head, digest = observation.head, observation.digest
     fields["size"] = head.size
@@ -239,18 +242,27 @@ def read_fields(observation: Read, *, source: str, at: str) -> tuple[Item, Confl
     fields["s3_last_modified"] = head.last_modified
     fields["facts_source"] = FactsSource.HEAD.value
     checksum = head.checksum
-    put(fields, "s3_checksum", checksum.attribute() if checksum else None, NOT_REPORTED)
+    put(
+        fields,
+        "s3_checksum",
+        checksum.attribute() if checksum else None,
+        head.checksum_reason or NOT_REPORTED,
+    )
+    reported = head.unrecorded
+    ambiguous = (
+        ambiguity(reported, source=source, at=at) if reported and reported.ambiguous else None
+    )
     if isinstance(digest, Deferred):
         put(fields, "content_sha256", None, DIGEST_DEFERRED)
         fields["digest_state"] = DigestState.DEFERRED.value
         fields["digest_reason"] = digest.reason
         put(fields, "s3_checksum_agreement", None, DIGEST_DEFERRED)
-        return fields, None
+        return fields, ambiguous
     fields["content_sha256"] = digest.sha256
     fields["digest_state"] = DigestState.VERIFIED.value
     agreed = agreement(checksum, digest)
     fields["s3_checksum_agreement"] = agreed.value
-    found = None
+    found = ambiguous
     if agreed is Agreement.MISMATCH:
         assert checksum is not None and digest.computed_checksum is not None
         found = mismatch(checksum, digest.computed_checksum, source=source, at=at)
@@ -345,9 +357,10 @@ def reconcile(candidate: Candidate, existing: Item, services: Services) -> Resul
     """Handle a notification for a version that is already registered.
 
     Agreement records a duplicate and changes nothing else. A contradiction is recorded as a
-    conflict and sets the hold. A checksum mismatch the candidate found is recorded even when
-    nothing stored contradicts it, as when the stored digest is deferred: it is a fact about
-    the stored bytes. Every finding is recorded by one conditional update, so a lost response
+    conflict and sets the hold. A checksum mismatch or an ambiguous checksum report the
+    candidate found is recorded even when nothing stored contradicts it, as when the stored
+    digest is deferred or a checksum is already recorded: it is a fact about the stored
+    version. Every finding is recorded by one conditional update, so a lost response
     leaves all of them recorded or none. Recording writes only the conflict fields and the
     hold, never the candidate's facts or digest.
     """
@@ -355,8 +368,8 @@ def reconcile(candidate: Candidate, existing: Item, services: Services) -> Resul
     found = [
         c.conflict(source="notification", at=now) for c in compare_facts(candidate.item, existing)
     ]
-    if candidate.mismatch is not None:
-        found.append(candidate.mismatch)
+    if candidate.finding is not None:
+        found.append(candidate.finding)
     registry = services.registry
     if not found:
         registry.update(

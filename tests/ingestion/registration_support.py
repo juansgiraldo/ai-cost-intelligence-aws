@@ -2,12 +2,18 @@
 
 Events derived from AWS's documented "Object Created" example are labeled as derived: each
 starts from the committed example and changes only what the test names.
+
+The registry is the in-memory one, unless `REGISTRY_UNDER_TEST` is `dynamodb`: then it is
+the DynamoDB registry on the reference table in `tests/storage`, so every registration test
+also checks that the DynamoDB translation of each update behaves as the in-memory registry.
 """
 
 import base64
 import copy
 import hashlib
 import json
+import os
+import sys
 import zlib
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -148,6 +154,20 @@ def wrong_checksum() -> S3Checksum:
     return S3Checksum("SHA256", "FULL_OBJECT", base64.b64encode(b"\0" * 32).decode())
 
 
+def registry_under_test() -> MemoryRegistry:
+    """A fresh in-memory registry, or the DynamoDB registry on a reference table."""
+    choice = os.environ.get("REGISTRY_UNDER_TEST", "memory")
+    if choice == "memory":
+        return MemoryRegistry()
+    if choice != "dynamodb":
+        raise ValueError(f"unknown REGISTRY_UNDER_TEST {choice!r}")
+    sys.path.insert(0, str(Path(__file__).parents[1] / "storage"))
+    from dynamodb_reference import ReferenceRegistry
+
+    registry: Any = ReferenceRegistry()
+    return registry
+
+
 class ResponseLost(Exception):
     """The write was applied, but its response never arrived."""
 
@@ -156,12 +176,15 @@ class ScriptedRegistry:
     """A registry that applies every operation, and can then lose its response, or run a
     step just before an operation, to interleave writes deterministically. `lose` loses the
     next response of an operation, and `lose_applied` the next response of an update that
-    was applied, so a failed conditional update is never the one lost."""
+    was applied, so a failed conditional update is never the one lost. `replay_applied`
+    sends the next applied write of an operation again and returns what the repeat returns,
+    as a client's own retry does when an applied request's response was lost."""
 
     def __init__(self, inner: MemoryRegistry) -> None:
         self.inner = inner
         self.lose: list[str] = []
         self.lose_applied: list[str] = []
+        self.replay_applied: list[str] = []
         self.lose_later: list[list[object]] = []
         self.before: list[tuple[str, Callable[[], None]]] = []
 
@@ -188,9 +211,16 @@ class ScriptedRegistry:
         """Lose the response of the call to `operation` after the next `calls` of them."""
         self.lose_later.append([operation, calls])
 
+    def _replay(self, operation: str, result: Item | None, repeat: Callable[[], Item | None]):
+        if result is None and operation in self.replay_applied:
+            self.replay_applied.remove(operation)
+            return repeat()
+        return result
+
     def put_new(self, item: Item) -> Item | None:
         self._step("put_new")
         result = self.inner.put_new(item)
+        result = self._replay("put_new", result, lambda: self.inner.put_new(item))
         self._maybe_lose("put_new")
         return result
 
@@ -200,6 +230,7 @@ class ScriptedRegistry:
     def update(self, object_id: str, change: Update) -> Item | None:
         self._step("update")
         result = self.inner.update(object_id, change)
+        result = self._replay("update", result, lambda: self.inner.update(object_id, change))
         if result is None and "update" in self.lose_applied:
             self.lose_applied.remove("update")
             raise ResponseLost("update")
@@ -213,7 +244,7 @@ class World:
 
     routes: RouteConfiguration = field(default_factory=lambda: load_routes(routes_document()))
     reader: MemoryReader = field(default_factory=MemoryReader)
-    memory: MemoryRegistry = field(default_factory=MemoryRegistry)
+    memory: MemoryRegistry = field(default_factory=registry_under_test)
     clock: FixedClock = field(default_factory=FixedClock)
     budget: FixedBudget = field(default_factory=FixedBudget)
     settings: Settings = field(default_factory=lambda: Settings(handler_version="test"))

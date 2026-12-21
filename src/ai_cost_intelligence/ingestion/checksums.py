@@ -3,6 +3,13 @@
 Three values are kept apart. The ETag is opaque and never treated as a checksum. The
 checksum S3 reports is recorded as reported, never verified by itself. The SHA-256 of the
 stored bytes is computed here, and only from a complete read.
+
+S3 reports a version's checksum as one value of a named algorithm with its type. Anything
+else it reports is kept apart from that checksum, with a reason that says why it is not
+one: no checksum at all (`not_reported`), a value without its type or a type without its
+value (`incomplete_checksum`), an algorithm or type this package does not know
+(`unsupported_checksum`), or more than one value at once (`ambiguous_checksum`). Only the
+last is a contradiction: it is recorded as a conflict, with every value as reported.
 """
 
 import base64
@@ -14,12 +21,30 @@ from typing import Protocol
 
 from ai_cost_intelligence.ingestion.records import Agreement, Attribute
 
-ALGORITHMS = ("CRC32", "CRC32C", "CRC64NVME", "SHA1", "SHA256")
+ALGORITHMS = (
+    "CRC32",
+    "CRC32C",
+    "CRC64NVME",
+    "SHA1",
+    "SHA256",
+    "SHA512",
+    "MD5",
+    "XXHASH64",
+    "XXHASH3",
+    "XXHASH128",
+)
+"""Every algorithm S3 reports a checksum in; each is recorded as reported."""
 CHECKSUM_TYPES = ("FULL_OBJECT", "COMPOSITE")
 COMPUTABLE = ("CRC32", "SHA1", "SHA256")
 """Algorithms the standard library computes, so a full-object checksum can be compared."""
 
 PROVENANCE = "s3:HeadObject"
+
+NOT_REPORTED = "not_reported"
+INCOMPLETE_CHECKSUM = "incomplete_checksum"
+UNSUPPORTED_CHECKSUM = "unsupported_checksum"
+AMBIGUOUS_CHECKSUM = "ambiguous_checksum"
+UNRECORDED_REASONS = (INCOMPLETE_CHECKSUM, UNSUPPORTED_CHECKSUM, AMBIGUOUS_CHECKSUM)
 
 EXCEEDS_DIGEST_LIMIT = "exceeds_digest_limit"
 TIME_BUDGET_EXHAUSTED = "time_budget_exhausted"
@@ -68,6 +93,28 @@ class S3Checksum:
         if not (isinstance(algorithm, str) and isinstance(kind, str) and isinstance(reported, str)):
             return None
         return cls(algorithm, kind, reported)
+
+
+@dataclass(frozen=True)
+class UnrecordedChecksum:
+    """Checksum metadata S3 reported that is not one checksum: why, every value as reported
+    by algorithm name, and the type as reported, if any."""
+
+    reason: str
+    reported: tuple[tuple[str, str], ...]
+    type: str | None
+
+    def __post_init__(self) -> None:
+        if self.reason not in UNRECORDED_REASONS:
+            raise ValueError(f"unknown reason {self.reason!r}")
+        if self.reason == AMBIGUOUS_CHECKSUM and len(self.reported) < 2:
+            raise ValueError("an ambiguous report has more than one value")
+        if list(self.reported) != sorted(dict(self.reported).items()):
+            raise ValueError("reported values are listed once each, by algorithm name")
+
+    @property
+    def ambiguous(self) -> bool:
+        return self.reason == AMBIGUOUS_CHECKSUM
 
 
 class _Hasher(Protocol):

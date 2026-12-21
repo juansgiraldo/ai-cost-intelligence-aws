@@ -9,7 +9,7 @@ changed classification is.
 
 from dataclasses import dataclass
 
-from ai_cost_intelligence.ingestion.checksums import S3Checksum
+from ai_cost_intelligence.ingestion.checksums import S3Checksum, UnrecordedChecksum
 from ai_cost_intelligence.ingestion.records import Conflict, Item, conflict
 
 FACT_FIELDS = ("bucket", "key", "version_id", "size", "s3_etag", "s3_checksum", "content_sha256")
@@ -84,5 +84,23 @@ def mismatch(checksum: S3Checksum, computed: str, *, source: str, at: str) -> Co
         fields=("s3_checksum",),
         stored={"algorithm": checksum.algorithm, "value": checksum.value},
         observed={"algorithm": checksum.algorithm, "value": computed},
+        at=at,
+    )
+
+
+def ambiguity(reported: UnrecordedChecksum, *, source: str, at: str) -> Conflict:
+    """The conflict S3 reports when it gives more than one checksum value for a version.
+
+    Nothing stored is contradicted; the report contradicts itself, since a version has one
+    checksum. Every value is kept as reported, and the fingerprint depends only on them and
+    the type, so every operation that reads the same report records it once.
+    """
+    if not reported.ambiguous:
+        raise ValueError("only an ambiguous report is a conflict")
+    return conflict(
+        source=source,
+        fields=("s3_checksum",),
+        stored=None,
+        observed={"reported": dict(reported.reported), "type": reported.type},
         at=at,
     )
