@@ -44,3 +44,10 @@ def test_a_third_write_or_a_third_dynamodb_attempt_would_not_fit() -> None:
     third_attempt = timing.call_allowance(2, 4, 3)
     assert third_attempt == 3 * 6 + 6 + 7 == 31
     assert 2 * third_attempt > MARGIN
+
+
+def test_a_message_starts_only_with_time_for_two_reads_and_two_writes() -> None:
+    assert timing.message_start_allowance() == 2 * 20 + 2 * 18 == 76
+    assert timing.message_start_allowance() >= MARGIN
+    # A version that is found, then deferred at the check, needs less.
+    assert timing.s3_call_allowance() + 2 * timing.dynamodb_call_allowance() == 56

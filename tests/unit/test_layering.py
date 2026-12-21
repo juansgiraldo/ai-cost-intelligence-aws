@@ -24,13 +24,18 @@ Registration in `ingestion` stands apart from the rest. It imports only the stan
 the stable identity in `normalization.identity` and the source declarations in
 `scenario.declarations`, reaches no network library, and loads no socket when imported: its
 storage and object reads come through protocols that tests fill with in-memory stand-ins.
-Nothing else in the package imports it, except `storage`.
+Nothing else in the package imports it, except `storage` and the Lambda entry points.
 
 The AWS adapters in `storage` implement those protocols for S3 and DynamoDB. They import
 only `ingestion` and the standard library, and reach their clients through the methods
 they call; `storage.clients` alone builds the boto3 clients and may import the optional
-`aws` dependencies. Nothing else in the package imports `storage`, and importing every
-other module of it loads no socket and no AWS library.
+`aws` dependencies. Nothing else in the package imports `storage`, except the Lambda entry
+points, and importing every other module of it loads no socket and no AWS library.
+
+The Lambda entry points in `entrypoints` wire registration to the adapters. They import
+only `ingestion`, `storage` and the standard library, import `storage.clients` only inside
+the function that builds the clients, so importing them loads no AWS library, and nothing
+in the package imports them.
 """
 
 import ast
@@ -83,6 +88,7 @@ STORAGE = "storage"
 STORAGE_CLIENTS = "storage/clients.py"
 AWS_LIBRARIES = frozenset(["boto3", "botocore"])
 INGESTION = "ingestion"
+ENTRYPOINTS = "entrypoints"
 INGESTION_DEPENDENCIES = frozenset(
     [f"{PACKAGE}.normalization.identity", f"{PACKAGE}.scenario.declarations"]
 )
@@ -468,7 +474,8 @@ def test_nothing_else_in_the_package_imports_registration() -> None:
     importers = sorted(
         f"{module} imports {imported}"
         for path in SOURCE.rglob("*.py")
-        if (module := _module_name(path)).split(".")[1:2] not in ([INGESTION], [STORAGE])
+        if (module := _module_name(path)).split(".")[1:2]
+        not in ([INGESTION], [STORAGE], [ENTRYPOINTS])
         for imported in _imports(module, path)
         if imported.split(".")[1:2] == [INGESTION]
     )
@@ -497,7 +504,7 @@ def test_nothing_else_in_the_package_imports_the_adapters() -> None:
     importers = sorted(
         f"{module} imports {imported}"
         for path in SOURCE.rglob("*.py")
-        if (module := _module_name(path)).split(".")[1:2] != [STORAGE]
+        if (module := _module_name(path)).split(".")[1:2] not in ([STORAGE], [ENTRYPOINTS])
         for imported in _imports(module, path)
         if imported.split(".")[1:2] == [STORAGE]
     )
@@ -539,3 +546,46 @@ def test_importing_the_adapters_but_the_clients_loads_no_socket_or_aws_library()
     )
     assert result.returncode == 0, result.stderr
     assert result.stdout.strip() == ""
+
+
+def _entrypoint_modules() -> list[Path]:
+    return sorted((SOURCE / ENTRYPOINTS).rglob("*.py"))
+
+
+def test_the_entry_points_import_only_registration_the_adapters_and_the_standard_library():
+    assert any(path.name == "register_raw_object.py" for path in _entrypoint_modules())
+    found = sorted(
+        f"{_module_name(path)} imports {imported}"
+        for path in _entrypoint_modules()
+        for imported in _imports(_module_name(path), path)
+        if imported.split(".")[1:2] not in ([ENTRYPOINTS], [INGESTION], [STORAGE])
+    )
+    assert not found, "\n".join(found)
+    assert not [f"{path.name}: {n}" for path in _entrypoint_modules() for n in _third_party(path)]
+
+
+def test_the_entry_points_import_the_sdk_clients_only_inside_a_function() -> None:
+    clients = f"{PACKAGE}.{STORAGE}.clients"
+    for path in _entrypoint_modules():
+        tree = ast.parse(path.read_text("utf-8"))
+        top = [
+            node
+            for node in tree.body
+            if isinstance(node, ast.ImportFrom)
+            and (
+                node.module == clients
+                or any(f"{node.module}.{a.name}" == clients for a in node.names)
+            )
+        ]
+        assert not top, path.name
+
+
+def test_nothing_in_the_package_imports_the_entry_points() -> None:
+    importers = sorted(
+        f"{module} imports {imported}"
+        for path in SOURCE.rglob("*.py")
+        if (module := _module_name(path)).split(".")[1:2] != [ENTRYPOINTS]
+        for imported in _imports(module, path)
+        if imported.split(".")[1:2] == [ENTRYPOINTS]
+    )
+    assert not importers, "\n".join(importers)
