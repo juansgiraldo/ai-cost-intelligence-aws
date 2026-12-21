@@ -25,6 +25,11 @@ class RawBody:
     def read(self, amount: int | None = None) -> bytes:
         return self._stream.read() if amount is None else self._stream.read(amount)
 
+    @property
+    def unread(self) -> bool:
+        """Whether no byte of the body has been read."""
+        return self._stream.tell() == 0
+
     def stream(self, **_: Any) -> Iterator[bytes]:
         yield self._stream.read()
 

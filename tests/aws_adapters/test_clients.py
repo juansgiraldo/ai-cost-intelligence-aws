@@ -15,6 +15,7 @@ import pytest
 from aws_support import Transport, dynamodb_ok, no_null_or_empty, s3_ok
 
 from ai_cost_intelligence.ingestion.memory import FixedBudget, FixedClock
+from ai_cost_intelligence.ingestion.protocols import ReadUnavailable
 from ai_cost_intelligence.ingestion.registration import Outcome, Services, Settings, register
 from ai_cost_intelligence.ingestion.routes import load_routes
 from ai_cost_intelligence.storage import clients
@@ -102,30 +103,37 @@ ROUTES = {
 }
 
 
-def test_a_documented_event_registers_through_both_real_clients() -> None:
+DATA = b'{"id": "payload-0001"}'
+ETAG = hashlib.md5(DATA, usedforsecurity=False).hexdigest()
+
+
+def _event() -> dict:
     event = json.loads((SAMPLES / "aws-docs-object-created.json").read_text("utf-8"))
     event = copy.deepcopy(event)
     detail = event["detail"]["object"]
     detail["key"] = "gateway/2026/11/03/payload-0001.json"
-    data = b'{"id": "payload-0001"}'
-    detail["size"] = len(data)
-    bucket = event["detail"]["bucket"]["name"]
+    detail["size"] = len(DATA)
+    detail["etag"] = ETAG
+    return event
+
+
+def _head_answer(version: str, **extra: str) -> tuple[int, dict, bytes]:
+    return s3_ok(
+        {
+            "content-length": str(len(DATA)),
+            "etag": f'"{ETAG}"',
+            "last-modified": "Tue, 03 Nov 2026 10:15:00 GMT",
+            "x-amz-version-id": version,
+            **extra,
+        }
+    )
+
+
+def _wired(*s3_answers: object, dynamodb_answers: tuple = ()) -> tuple:
     reader = clients.s3_reader("us-east-1")
     registry = clients.dynamodb_registry("registrations", "us-east-1")
-    etag = hashlib.md5(data, usedforsecurity=False).hexdigest()
-    s3 = Transport(
-        reader._client,
-        s3_ok(
-            {
-                "content-length": str(len(data)),
-                "etag": f'"{etag}"',
-                "last-modified": "Tue, 03 Nov 2026 10:15:00 GMT",
-                "x-amz-version-id": detail["version-id"],
-            }
-        ),
-        s3_ok({"content-length": str(len(data))}, data),
-    )
-    dynamodb = Transport(registry._client, dynamodb_ok())
+    s3 = Transport(reader._client, *s3_answers)
+    dynamodb = Transport(registry._client, *dynamodb_answers)
     services = Services(
         routes=load_routes(json.dumps(ROUTES).encode()),
         reader=reader,
@@ -133,6 +141,20 @@ def test_a_documented_event_registers_through_both_real_clients() -> None:
         clock=FixedClock(),
         budget=FixedBudget(),
         settings=Settings(handler_version="test"),
+    )
+    return services, s3, dynamodb
+
+
+def test_a_documented_event_registers_through_both_real_clients() -> None:
+    event = _event()
+    detail = event["detail"]["object"]
+    bucket = event["detail"]["bucket"]["name"]
+    data, etag = DATA, ETAG
+    version = detail["version-id"]
+    services, s3, dynamodb = _wired(
+        _head_answer(version),
+        s3_ok({"content-length": str(len(data)), "x-amz-version-id": version}, data),
+        dynamodb_answers=(dynamodb_ok(),),
     )
 
     result = register(event, services)
@@ -152,3 +174,21 @@ def test_a_documented_event_registers_through_both_real_clients() -> None:
     assert item["review_hold"] == {"BOOL": False}
     assert item["conflicts"] == {"M": {}} and item["repairs"] == {"M": {}}
     assert no_null_or_empty(put.json)
+
+
+@pytest.mark.parametrize("answered", ["IYV3p45BT0ac8hjHanotherversion", None])
+def test_bytes_from_an_unconfirmed_version_never_reach_the_registry(answered) -> None:
+    """The notification fails and is retried: the body is closed unread, and no request
+    reaches DynamoDB, so no digest of those bytes is stored."""
+    event = _event()
+    version = event["detail"]["object"]["version-id"]
+    get_headers = {"content-length": str(len(DATA))}
+    if answered is not None:
+        get_headers["x-amz-version-id"] = answered
+    services, s3, dynamodb = _wired(_head_answer(version), s3_ok(get_headers, DATA))
+    with pytest.raises(ReadUnavailable):
+        register(event, services)
+    assert [sent.method for sent in s3.sent] == ["HEAD", "GET"]
+    _, body = s3.bodies
+    assert body.closed and body.unread
+    assert dynamodb.sent == []

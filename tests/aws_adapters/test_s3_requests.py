@@ -54,6 +54,20 @@ def _head_headers(**extra: str) -> dict[str, str]:
     }
 
 
+def _get_headers(size: int = len(DATA), **extra: str) -> dict[str, str]:
+    return {"content-length": str(size), "x-amz-version-id": VERSION, **extra}
+
+
+def _unconfirmed(answered: str | None) -> dict[str, str]:
+    """`GetObject` headers that name another version, or none."""
+    headers = _get_headers()
+    if answered is None:
+        del headers["x-amz-version-id"]
+    else:
+        headers["x-amz-version-id"] = answered
+    return headers
+
+
 def _sha256(data: bytes) -> str:
     return base64.b64encode(hashlib.sha256(data).digest()).decode()
 
@@ -148,9 +162,7 @@ def _hash(reader: S3Reader, size: int, checksum: S3Checksum | None = None) -> Di
 
 
 def test_the_stream_reads_the_exact_version_in_chunks_and_closes_its_body() -> None:
-    reader, transport = _reader(
-        s3_ok({"content-length": str(len(DATA)), "x-amz-version-id": VERSION}, DATA)
-    )
+    reader, transport = _reader(s3_ok(_get_headers(), DATA))
     digest = _hash(reader, len(DATA))
     (sent,) = transport.sent
     assert sent.method == "GET" and sent.key == KEY and sent.query == {"versionId": [VERSION]}
@@ -163,25 +175,53 @@ def test_the_stream_reads_the_exact_version_in_chunks_and_closes_its_body() -> N
 
 def test_the_client_returns_stored_bytes_unchecked_so_registration_finds_the_mismatch() -> None:
     wrong = base64.b64encode(zlib.crc32(b"other").to_bytes(4, "big")).decode()
-    headers = {
-        "content-length": str(len(DATA)),
-        "x-amz-checksum-crc32": wrong,
-        "x-amz-checksum-type": "FULL_OBJECT",
-    }
+    headers = _get_headers(**{"x-amz-checksum-crc32": wrong, "x-amz-checksum-type": "FULL_OBJECT"})
     reader, _ = _reader(s3_ok(headers, DATA))
     checksum = S3Checksum("CRC32", "FULL_OBJECT", wrong)
     assert agreement(checksum, _hash(reader, len(DATA), checksum)) is Agreement.MISMATCH
 
 
 def test_a_body_that_ends_early_is_retried_and_its_body_closed() -> None:
-    reader, transport = _reader(s3_ok({"content-length": str(len(DATA) + 5)}, DATA))
+    reader, transport = _reader(s3_ok(_get_headers(len(DATA) + 5), DATA))
     with pytest.raises(ReadUnavailable):
         _hash(reader, len(DATA) + 5)
     assert transport.bodies[0].closed
 
 
 def test_a_body_longer_than_head_reported_is_an_incomplete_read() -> None:
-    reader, transport = _reader(s3_ok({"content-length": str(len(DATA))}, DATA))
+    reader, transport = _reader(s3_ok(_get_headers(), DATA))
     with pytest.raises(IncompleteRead):
         _hash(reader, len(DATA) - 3)
     assert transport.bodies[0].closed
+
+
+@pytest.mark.parametrize("answered", ["IYV3p45BT0ac8hjHanotherversion", None])
+def test_a_head_that_does_not_confirm_the_version_is_refused(answered: str | None) -> None:
+    headers = _head_headers()
+    if answered is None:
+        del headers["x-amz-version-id"]
+    else:
+        headers["x-amz-version-id"] = answered
+    reader, _ = _reader(s3_ok(headers))
+    with pytest.raises(ReadUnavailable, match="version"):
+        reader.head(LOCATION, OWNER)
+
+
+@pytest.mark.parametrize("answered", ["IYV3p45BT0ac8hjHanotherversion", None])
+def test_a_stream_that_does_not_confirm_the_version_is_closed_unread(answered: str | None) -> None:
+    reader, transport = _reader(s3_ok(_unconfirmed(answered), DATA))
+    with pytest.raises(ReadUnavailable, match="version"):
+        reader.stream(LOCATION, OWNER, 8)
+    (body,) = transport.bodies
+    assert body.closed and body.unread
+
+
+@pytest.mark.parametrize("answered", ["IYV3p45BT0ac8hjHanotherversion", None])
+def test_a_diagnostic_get_that_does_not_confirm_the_version_is_closed_unread(
+    answered: str | None,
+) -> None:
+    reader, transport = _reader(s3_status(404), s3_ok(_unconfirmed(answered), DATA))
+    with pytest.raises(ReadUnavailable):
+        reader.head(LOCATION, OWNER)
+    _, get_body = transport.bodies
+    assert get_body.closed and get_body.unread

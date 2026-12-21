@@ -1,7 +1,9 @@
 """The object reader on Amazon S3: version-specific reads that name the bucket owner.
 
 Every request names the version id and the expected bucket owner, so no read ever reaches
-the latest version of a key or a bucket in another account.
+the latest version of a key or a bucket in another account. Every answer must also confirm
+that version: one that names another version, or none, is refused, its body closed unread,
+so no byte of an unconfirmed version is hashed.
 
 - `head` is `HeadObject` with checksum mode enabled. The ETag loses the quotes S3 puts
   around it, `LastModified` becomes ISO-8601 UTC, and the stored checksum is recorded only
@@ -133,7 +135,10 @@ class S3Reader:
         except self._transient as error:
             raise ReadUnavailable(f"{operation}: {type(error).__name__}") from error
         answered = response.get("VersionId")
-        if answered is not None and answered != location.version_id:
+        if answered != location.version_id:
+            _close(response)
+            if answered is None:
+                raise ReadUnavailable(f"{operation} did not confirm the version it answered for")
             raise ReadUnavailable(f"{operation} answered for another version")
         return response
 
@@ -157,10 +162,7 @@ class S3Reader:
 
     def _which_is_missing(self, location: ObjectLocation, parameters: dict[str, str]) -> NoReturn:
         """Raise `VersionNotFound` or `KeyNotFound` for a 404 from `HeadObject`."""
-        response = self._call("get_object", location, **parameters)
-        body = response.get("Body")
-        if body is not None:
-            body.close()
+        _close(self._call("get_object", location, **parameters))
         raise ReadUnavailable("HeadObject reported the version missing, but GetObject found it")
 
     def stream(
@@ -173,6 +175,13 @@ class S3Reader:
         if body is None:
             raise ReadUnavailable("GetObject returned no body")
         return Chunks(body, chunk_size, self._transient)
+
+
+def _close(response: dict[str, Any]) -> None:
+    """Close a response's body, if it has one, without reading it."""
+    body = response.get("Body")
+    if body is not None:
+        body.close()
 
 
 class _Missing(Exception):

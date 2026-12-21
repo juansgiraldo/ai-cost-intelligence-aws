@@ -1,8 +1,10 @@
 """The S3 reader's requests, the facts it reports, and how it reports each kind of failure."""
 
 import hashlib
+import sys
 from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta, timezone
+from pathlib import Path
 
 import pytest
 
@@ -15,6 +17,9 @@ from ai_cost_intelligence.ingestion.protocols import (
     VersionNotFound,
 )
 from ai_cost_intelligence.storage.s3 import S3Reader, reported_checksum
+
+sys.path.insert(0, str(Path(__file__).parents[1] / "ingestion"))
+from registration_support import GATEWAY_KEY, World
 
 LOCATION = ObjectLocation("amzn-s3-demo-bucket1", "logs/a b+c.json.gz", "IYV3p45BT0ac8hjH")
 OWNER = "111122223333"
@@ -89,8 +94,14 @@ def _head(**extra: object) -> dict:
         "ContentLength": 5,
         "ETag": '"b1946ac92492d2347c6235b4d2611184"',
         "LastModified": MODIFIED,
+        "VersionId": LOCATION.version_id,
         **extra,
     }
+
+
+def _got(body: object, **extra: object) -> dict:
+    """A `GetObject` answer for the version asked for."""
+    return {"Body": body, "VersionId": LOCATION.version_id, **extra}
 
 
 def _reader(*answers: object) -> tuple[S3Reader, FakeS3]:
@@ -99,9 +110,7 @@ def _reader(*answers: object) -> tuple[S3Reader, FakeS3]:
 
 
 def test_head_reads_the_exact_version_with_checksum_mode_and_the_expected_owner() -> None:
-    reader, client = _reader(
-        _head(ChecksumSHA256="abc=", ChecksumType="FULL_OBJECT", VersionId=LOCATION.version_id)
-    )
+    reader, client = _reader(_head(ChecksumSHA256="abc=", ChecksumType="FULL_OBJECT"))
     facts = reader.head(LOCATION, OWNER)
     assert client.calls == [("head_object", {**EXPECTED, "ChecksumMode": "ENABLED"})]
     assert facts.size == 5
@@ -155,7 +164,7 @@ def test_a_head_404_is_resolved_by_one_get_of_the_same_version() -> None:
 
 def test_a_head_404_whose_version_a_get_then_finds_is_retried_and_its_body_closed() -> None:
     body = Body(b"hello")
-    reader, _ = _reader(ClientError("404", 404), {"Body": body, "VersionId": LOCATION.version_id})
+    reader, _ = _reader(ClientError("404", 404), _got(body))
     with pytest.raises(ReadUnavailable):
         reader.head(LOCATION, OWNER)
     assert body.closed and body.read == 0
@@ -202,14 +211,59 @@ def test_throttling_server_errors_connections_and_anything_else_are_retried(
         reader.stream(LOCATION, OWNER, 4)
 
 
-def test_an_answer_for_another_version_is_never_used() -> None:
-    reader, _ = _reader(_head(VersionId="another"))
-    with pytest.raises(ReadUnavailable, match="another version"):
+@pytest.mark.parametrize("answered", ["another", None])
+def test_a_head_that_does_not_confirm_the_version_is_never_used(answered: str | None) -> None:
+    response = _head(VersionId=answered)
+    if answered is None:
+        del response["VersionId"]
+    reader, _ = _reader(response)
+    with pytest.raises(ReadUnavailable, match="version"):
         reader.head(LOCATION, OWNER)
+
+
+def _rejected_get(answered: str | None, body: Body) -> dict:
+    answer = _got(body, VersionId=answered)
+    if answered is None:
+        del answer["VersionId"]
+    return answer
+
+
+@pytest.mark.parametrize("answered", ["another", None])
+def test_a_stream_that_does_not_confirm_the_version_is_closed_unread(answered: str | None) -> None:
     body = Body(b"hello")
-    reader, _ = _reader({"Body": body, "VersionId": "another"})
-    with pytest.raises(ReadUnavailable, match="another version"):
+    reader, _ = _reader(_rejected_get(answered, body))
+    with pytest.raises(ReadUnavailable, match="version"):
         reader.stream(LOCATION, OWNER, 4)
+    assert body.closed and body.read == 0
+
+
+@pytest.mark.parametrize("answered", ["another", None])
+def test_a_diagnostic_get_that_does_not_confirm_the_version_is_closed_unread(
+    answered: str | None,
+) -> None:
+    body = Body(b"hello")
+    reader, _ = _reader(ClientError("404", 404), _rejected_get(answered, body))
+    with pytest.raises(ReadUnavailable):
+        reader.head(LOCATION, OWNER)
+    assert body.closed and body.read == 0
+
+
+@pytest.mark.parametrize("answered", ["another", None])
+def test_rejected_bytes_never_reach_a_registration(answered: str | None) -> None:
+    """A version whose `GetObject` answer is refused fails the notification, so it is
+    retried, and nothing, least of all a digest, is written."""
+    world = World()
+    location = world.store(GATEWAY_KEY, b"hello")
+    body = Body(b"hello")
+    reader, client = _reader(
+        _head(VersionId=location.version_id),
+        _rejected_get(answered, body),
+    )
+    with pytest.raises(ReadUnavailable):
+        world.register(world.event(location), reader=reader)
+    assert [operation for operation, _ in client.calls] == ["head_object", "get_object"]
+    assert body.closed and body.read == 0
+    assert world.memory.items() == {}
 
 
 @pytest.mark.parametrize("missing", ["ContentLength", "ETag", "LastModified"])
@@ -224,7 +278,7 @@ def test_head_facts_must_all_be_reported(missing: str) -> None:
 def test_the_stream_is_read_in_chunks_and_hashes_to_the_digest() -> None:
     data = b"0123456789abcdef"
     body = Body(data)
-    reader, client = _reader({"Body": body})
+    reader, client = _reader(_got(body))
     digest = hash_version(
         lambda: reader.stream(LOCATION, OWNER, 4),
         size=len(data),
@@ -240,7 +294,7 @@ def test_the_stream_is_read_in_chunks_and_hashes_to_the_digest() -> None:
 
 def test_a_stream_closed_unread_closes_its_body() -> None:
     body = Body(b"hello")
-    reader, _ = _reader({"Body": body})
+    reader, _ = _reader(_got(body))
     stream = reader.stream(LOCATION, OWNER, 2)
     stream.close()  # type: ignore[attr-defined]
     assert body.closed and body.read == 0
@@ -249,7 +303,7 @@ def test_a_stream_closed_unread_closes_its_body() -> None:
 
 def test_a_deferral_before_the_first_chunk_closes_the_body_unread() -> None:
     body = Body(b"hello")
-    reader, _ = _reader({"Body": body})
+    reader, _ = _reader(_got(body))
     times = iter([100.0, 10.0])
     result = hash_version(
         lambda: reader.stream(LOCATION, OWNER, 2),
@@ -265,7 +319,7 @@ def test_a_deferral_before_the_first_chunk_closes_the_body_unread() -> None:
 
 def test_an_interrupted_read_is_retried_and_its_body_closed() -> None:
     body = Body(b"0123456789", fail_after=4)
-    reader, _ = _reader({"Body": body})
+    reader, _ = _reader(_got(body))
     with pytest.raises(ReadUnavailable, match="interrupted"):
         hash_version(
             lambda: reader.stream(LOCATION, OWNER, 2),
@@ -279,7 +333,7 @@ def test_an_interrupted_read_is_retried_and_its_body_closed() -> None:
 
 
 def test_a_body_shorter_than_the_reported_size_is_an_incomplete_read() -> None:
-    reader, _ = _reader({"Body": Body(b"abc")})
+    reader, _ = _reader(_got(Body(b"abc")))
     with pytest.raises(IncompleteRead):
         hash_version(
             lambda: reader.stream(LOCATION, OWNER, 2),
@@ -295,6 +349,6 @@ def test_a_chunk_size_must_be_positive_and_a_body_present() -> None:
     reader, _ = _reader()
     with pytest.raises(ValueError):
         reader.stream(LOCATION, OWNER, 0)
-    reader, _ = _reader({})
+    reader, _ = _reader({"VersionId": LOCATION.version_id})
     with pytest.raises(ReadUnavailable):
         reader.stream(LOCATION, OWNER, 4)
