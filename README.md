@@ -233,7 +233,8 @@ The financial calculations live in a shared Python core. The local runner assemb
 | [`reconciliation/`](src/ai_cost_intelligence/reconciliation/) | Consolidation, pricing, billing snapshots, reconciliation and allocation arithmetic. |
 | [`attribution/`](src/ai_cost_intelligence/attribution/) | Ownership resolution and allocation policies. |
 | [`scenario/`](src/ai_cost_intelligence/scenario/) | Shared declarations, model catalog and strict input helpers. |
-| [`ingestion/`](src/ai_cost_intelligence/ingestion/) | Raw object registration logic, run offline against in-memory storage; no AWS adapter or handler. |
+| [`ingestion/`](src/ai_cost_intelligence/ingestion/) | Raw object registration logic, run offline against in-memory storage. |
+| [`storage/`](src/ai_cost_intelligence/storage/) | Adapters that read S3 and keep the registration registry in DynamoDB, tested offline; no handler, and never run against AWS. |
 | [`application/`](src/ai_cost_intelligence/application/) | Scenario loading and workflow orchestration. |
 | [`reporting/`](src/ai_cost_intelligence/reporting/) | JSON, Markdown and run-manifest generation, and reading a published run back. |
 | [`analyst/`](src/ai_cost_intelligence/analyst/) | The analyst: read-only tools, facts and evidence, typed answers and their checks, limits; `agent/` holds the LangGraph conversation and sessions, and `providers/` the Bedrock adapter. |
@@ -264,11 +265,12 @@ python -m pytest
 
 The base runtime has no third-party dependencies. Development uses Ruff and pytest. Integration tests block network access, including in CLI subprocesses.
 
-The analyst's conversation and Bedrock tests run in their own environments, with the pinned versions in `constraints/`:
+The analyst's conversation and Bedrock tests, and the storage adapters' SDK tests, run in their own environments, with the pinned versions in `constraints/`:
 
 ```sh
 make install-agent && make test-agent        # the agent extra
 make install-bedrock && make test-bedrock    # the bedrock extra, with stubbed Bedrock responses
+make install-aws && make test-aws            # the aws extra, with the storage adapters' network transport replaced
 ```
 
 Use a separate virtual environment for each, so the base environment keeps proving that the package works without the extras.
@@ -314,7 +316,7 @@ Additional providers, currency conversion and dashboards are future extensions. 
 | [Testing](docs/testing.md) | Understand verification, scenario coverage and its limits. |
 | [Expected Answers](tests/expected/README.md) | Trace reported figures to independent worked calculations. |
 | [Architecture](docs/architecture.md) | See how the local workflow works and how it maps to the intended AWS design. |
-| [Raw Object Registration](docs/raw-object-registration.md) | Review how evidence files delivered to S3 are to be registered. The logic is implemented and tested offline; no AWS adapter, handler or infrastructure exists. |
+| [Raw Object Registration](docs/raw-object-registration.md) | Review how evidence files delivered to S3 are to be registered. The logic and its S3 and DynamoDB adapters are implemented and tested offline; no handler or infrastructure exists, and no adapter has been run against AWS. |
 | [Implementation Status](docs/implementation-status.md) | Check what is implemented and tested, what is planned, and which formats are synthetic. |
 | [Changelog](CHANGELOG.md) | Read the release notes. |
 
