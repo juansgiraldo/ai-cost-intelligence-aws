@@ -10,6 +10,7 @@ import copy
 import hashlib
 import json
 import logging
+import os
 import subprocess
 import sys
 import traceback
@@ -20,6 +21,7 @@ import pytest
 from aws_support import Transport, dynamodb_error, dynamodb_ok, s3_ok, s3_status
 
 from ai_cost_intelligence.entrypoints.aws_lambda import register_raw_object as function
+from ai_cost_intelligence.entrypoints.aws_lambda import runtime
 from ai_cost_intelligence.ingestion.batch import BatchRejected
 from ai_cost_intelligence.storage import timing
 
@@ -216,7 +218,7 @@ def test_the_clients_are_built_once_per_execution_environment() -> None:
 def test_a_missing_setting_fails_the_invocation_and_is_tried_again(
     monkeypatch, capsys, variable: str
 ) -> None:
-    value = function.os.environ[variable]
+    value = os.environ[variable]
     monkeypatch.delenv(variable)
     with pytest.raises(function.ConfigurationError, match=variable):
         function.handler({"Records": []}, Context())
@@ -365,5 +367,5 @@ def test_records_are_not_also_passed_to_the_runtime_s_own_handler(capsys) -> Non
         function.handler({"Records": []}, Context())
     finally:
         logging.getLogger().removeHandler(root)
-    assert function.__name__ not in seen
+    assert runtime.LOGGER.name not in seen
     assert [line["event"] for line in _lines(capsys)] == ["registration_batch"]

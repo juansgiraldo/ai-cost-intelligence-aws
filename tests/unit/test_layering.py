@@ -553,7 +553,8 @@ def _entrypoint_modules() -> list[Path]:
 
 
 def test_the_entry_points_import_only_registration_the_adapters_and_the_standard_library():
-    assert any(path.name == "register_raw_object.py" for path in _entrypoint_modules())
+    names = {path.name for path in _entrypoint_modules()}
+    assert {"register_raw_object.py", "operate_registration.py", "runtime.py"} <= names
     found = sorted(
         f"{_module_name(path)} imports {imported}"
         for path in _entrypoint_modules()

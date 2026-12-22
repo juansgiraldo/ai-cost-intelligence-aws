@@ -5,7 +5,8 @@ A repair or digest completion that loses still read the version, so what it foun
 contradictions and checksum mismatches go through the idempotent conflict operation, and the
 winner's identity, discovery time, state and digest stay as the winner wrote them. An
 operation id prevents a second application of the same operation; it does not hide evidence
-that a concurrent run of it read differently.
+that a concurrent run of it read differently, and it is bound to the operation that took
+it: a run under the same id for another reason, or of the other kind, is not that operation.
 """
 
 import hashlib
@@ -26,7 +27,7 @@ from registration_support import (
 
 from ai_cost_intelligence.ingestion.checksums import IncompleteRead, S3Checksum
 from ai_cost_intelligence.ingestion.memory import FixedBudget
-from ai_cost_intelligence.ingestion.records import Item
+from ai_cost_intelligence.ingestion.records import Item, Update
 from ai_cost_intelligence.ingestion.registration import ConflictOutcome, Outcome
 from ai_cost_intelligence.ingestion.repair import (
     RepairOutcome,
@@ -51,10 +52,14 @@ def _won(result: RepairResult, expected: RepairOutcome) -> None:
     assert result.outcome is expected, result
 
 
-def _repair(world: World, object_id: str, operation_id: str, **services: object) -> RepairResult:
-    return repair_registration(
-        object_id, "version restored", operation_id, world.services(**services)
-    )
+def _repair(
+    world: World,
+    object_id: str,
+    operation_id: str,
+    reason: str = "version restored",
+    **services: object,
+) -> RepairResult:
+    return repair_registration(object_id, reason, operation_id, world.services(**services))
 
 
 def _complete(world: World, object_id: str, operation_id: str) -> RepairResult:
@@ -185,6 +190,84 @@ def test_a_repair_retried_after_it_applied_reads_nothing() -> None:
     heads, streams = world.reader.heads, world.reader.streams
     _won(_repair(world, object_id, "repair-1"), RepairOutcome.ALREADY_APPLIED)
     assert (world.reader.heads, world.reader.streams) == (heads, streams)
+
+
+# Runs under one operation id that are not the same operation
+
+
+def _same_id_race(world: World, checksum: S3Checksum, *, loser_reads_other: bool) -> RepairResult:
+    """`repair-1` with reason `loser` reads the version, `OTHER` bytes if asked, and then
+    `repair-1` with reason `winner` reads the stored bytes and applies first, deferring its
+    digest unless the loser read other bytes."""
+    location, object_id, stored = unreadable_registration(world, DATA, checksum=checksum)
+    world.reader.objects[location] = stored
+    stored.served = OTHER if loser_reads_other else None
+    budget = FixedBudget(remaining=900.0 if loser_reads_other else 0.0)
+
+    def winner() -> None:
+        stored.served = None
+        _won(_repair(world, object_id, "repair-1", "winner", budget=budget), RepairOutcome.REPAIRED)
+
+    world.registry.before.append(("update", winner))
+    return _repair(world, object_id, "repair-1", "loser")
+
+
+def _only_the_winner_applied(world: World) -> Item:
+    (item,) = world.memory.items().values()
+    assert (item["processing_state"], item["state_version"]) == ("registered", 1)
+    repairs = item["repairs"]
+    assert isinstance(repairs, dict) and list(repairs) == ["repair-1"]
+    assert repairs["repair-1"]["reason"] == "winner"  # type: ignore[index]
+    assert item["review_hold"] is True
+    object_id = str(item["object_id"])
+    with pytest.raises(RepairRefused, match="operation_id_conflict"):
+        _repair(world, object_id, "repair-1", "loser")
+    _won(_repair(world, object_id, "repair-1", "winner"), RepairOutcome.ALREADY_APPLIED)
+    return item
+
+
+def test_a_repair_losing_to_one_with_its_id_and_another_reason_keeps_its_mismatch() -> None:
+    """The winner defers its digest, so only the loser computed the mismatch: it is recorded,
+    and the loser is told the id is taken rather than that its own operation applied."""
+    world = World()
+    result = _same_id_race(world, wrong_checksum(), loser_reads_other=False)
+    assert (result.outcome, result.reason) == (RepairOutcome.NOT_APPLIED, "operation_id_conflict")
+    assert result.conflicts == (ConflictOutcome.RECORDED,)
+    item = _only_the_winner_applied(world)
+    assert item["digest_state"] == "deferred" and "content_sha256" not in item
+    assert _fields(item) == ["s3_checksum"] and item["conflict_count"] == 1
+
+
+def test_a_repair_losing_to_one_with_its_id_and_another_reason_keeps_its_contradiction() -> None:
+    world = World()
+    result = _same_id_race(world, sha256_checksum(DATA), loser_reads_other=True)
+    assert (result.outcome, result.reason) == (
+        RepairOutcome.CONTRADICTION,
+        "operation_id_conflict",
+    )
+    assert result.conflicts == (ConflictOutcome.RECORDED, ConflictOutcome.RECORDED)
+    item = _only_the_winner_applied(world)
+    assert item["content_sha256"] == hashlib.sha256(DATA).hexdigest()
+    assert (item["digest_state"], item["s3_checksum_agreement"]) == ("verified", "match")
+    assert _fields(item) == ["content_sha256", "s3_checksum"]
+
+
+def test_a_completion_whose_id_another_operation_takes_first_is_not_applied() -> None:
+    """Only a hand-edited item can take a completion's id with another operation while it
+    hashes; the completion keeps its mismatch and leaves the digest deferred, rather than
+    reporting the digest completed."""
+    world = World()
+    location, object_id = deferred_registration(world, DATA, checksum=wrong_checksum())
+    taken = Update(entries=(("repairs", "complete-1", {"kind": "repair", "reason": "x"}),))
+    world.registry.before.append(
+        ("update", lambda: world.memory.update(object_id, taken))  # type: ignore[func-returns-value]
+    )
+    result = _complete(world, object_id, "complete-1")
+    assert (result.outcome, result.reason) == (RepairOutcome.NOT_APPLIED, "operation_id_conflict")
+    assert result.conflicts == (ConflictOutcome.RECORDED,)
+    item = world.item(location)
+    assert item["digest_state"] == "deferred" and "content_sha256" not in item
+    assert item["review_hold"] is True and _fields(item) == ["s3_checksum"]
 
 
 # A digest completion that loses to another completion
