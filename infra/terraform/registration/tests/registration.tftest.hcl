@@ -413,3 +413,29 @@ run "a_completion_timeout_beyond_lambdas_maximum_is_refused" {
   }
   expect_failures = [var.completion_timeout_seconds]
 }
+
+run "one_bucket_for_both_evidence_and_cur_is_refused_even_when_the_routes_agree" {
+  command = plan
+  variables {
+    cur_bucket_name  = "example-evidence-bucket"
+    package_manifest = "tests/fixtures/one-bucket/registration-lambda.json"
+    routes_file      = "tests/fixtures/one-bucket/routes.json"
+  }
+  expect_failures = [terraform_data.checked_inputs]
+}
+
+run "a_bedrock_log_prefix_with_an_asterisk_is_refused" {
+  command = plan
+  variables {
+    bedrock_log_prefix = "bedrock/*"
+  }
+  expect_failures = [var.bedrock_log_prefix]
+}
+
+run "a_bedrock_log_prefix_with_a_question_mark_is_refused" {
+  command = plan
+  variables {
+    bedrock_log_prefix = "bedrock/logs?"
+  }
+  expect_failures = [var.bedrock_log_prefix]
+}

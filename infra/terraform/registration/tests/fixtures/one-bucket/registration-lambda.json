@@ -1,0 +1,13 @@
+{
+  "architecture": "arm64",
+  "distributions": {
+    "ai-cost-intelligence-aws": "0.2.0"
+  },
+  "package": "registration-lambda.zip",
+  "package_sha256": "4110d626465627f43a141424d8e48745b9e17aa0d0faf6988b5eed68683c5e5d",
+  "package_sha256_base64": "QRDWJkZWJ/Q6FBQk2OSHRbnheqDQ+vaYi17taGg8Xl0=",
+  "package_size": 182,
+  "routes_file": "routes.json",
+  "routes_sha256": "a8cb8d84023406abe46e63ac38fa83fd398639078aa49ce0b610f12d520846c4",
+  "runtime": "python3.11"
+}

@@ -85,6 +85,10 @@ resource "terraform_data" "checked_inputs" {
       error_message = "routes_file is not the route configuration the package was built with."
     }
     precondition {
+      condition     = var.evidence_bucket_name != var.cur_bucket_name
+      error_message = "evidence_bucket_name and cur_bucket_name must name two different buckets."
+    }
+    precondition {
       condition     = toset(keys(local.route_owners)) == toset(values(local.raw_buckets))
       error_message = "The route configuration must list exactly the evidence and CUR buckets."
     }

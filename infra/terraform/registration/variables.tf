@@ -41,9 +41,10 @@ variable "bedrock_log_prefix" {
   type        = string
   default     = "bedrock"
 
+  # The prefix becomes part of the bucket policy's resource ARN, where * and ? are wildcards.
   validation {
-    condition     = can(regex("^[A-Za-z0-9!_.*'()-]+(/[A-Za-z0-9!_.*'()-]+)*$", var.bedrock_log_prefix))
-    error_message = "bedrock_log_prefix must be a key prefix without leading or trailing slashes."
+    condition     = can(regex("^[A-Za-z0-9!_.'()-]+(/[A-Za-z0-9!_.'()-]+)*$", var.bedrock_log_prefix))
+    error_message = "bedrock_log_prefix must be a key prefix without leading or trailing slashes or the wildcard characters * and ?."
   }
 }
 
