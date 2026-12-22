@@ -29,13 +29,12 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 
 from ai_cost_intelligence.ingestion import strict_json
-from ai_cost_intelligence.ingestion.checksums import IncompleteRead
 from ai_cost_intelligence.ingestion.events import InvalidEvent
-from ai_cost_intelligence.ingestion.protocols import (
-    ReadDenied,
-    ReadUnavailable,
-    RegistrationMissing,
-    RegistryUnavailable,
+from ai_cost_intelligence.ingestion.failures import (
+    FAILED,
+    NOT_STARTED,
+    TIME_REMAINING_BELOW_START_MARGIN,
+    failure_reason,
 )
 from ai_cost_intelligence.ingestion.registration import Services, register
 from ai_cost_intelligence.ingestion.strict_json import StrictJsonError
@@ -44,26 +43,7 @@ SQS_EVENT_SOURCE = "aws:sqs"
 MAX_RECEIVE_COUNT_DIGITS = 9
 """A receive count with more digits is not plausible and is left out of the log."""
 
-NOT_STARTED = "not_started"
-FAILED = "failed"
-
 MALFORMED_MESSAGE = "malformed_message"
-READ_DENIED = "read_denied"
-READ_UNAVAILABLE = "read_unavailable"
-INCOMPLETE_READ = "incomplete_read"
-REGISTRY_UNAVAILABLE = "registry_unavailable"
-REGISTRATION_MISSING = "registration_missing"
-UNEXPECTED_ERROR = "unexpected_error"
-TIME_REMAINING_BELOW_START_MARGIN = "time_remaining_below_start_margin"
-
-_RETRIED: tuple[tuple[type[Exception], str], ...] = (
-    (ReadDenied, READ_DENIED),
-    (ReadUnavailable, READ_UNAVAILABLE),
-    (IncompleteRead, INCOMPLETE_READ),
-    (RegistryUnavailable, REGISTRY_UNAVAILABLE),
-    (RegistrationMissing, REGISTRATION_MISSING),
-)
-"""Each failure registration lets propagate, and the reason the message is retried with."""
 
 Log = Callable[[Mapping[str, object]], None]
 
@@ -253,7 +233,7 @@ def process_message(message: Message, services: Services) -> MessageResult:
     except InvalidEvent as error:
         return _failed(message, error.reason)
     except Exception as error:  # noqa: BLE001 - one message's failure must never fail the batch
-        return _failed(message, _reason(error), type(error).__name__)
+        return _failed(message, failure_reason(error), type(error).__name__)
     return MessageResult(
         message.message_id,
         acknowledged=True,
@@ -263,13 +243,6 @@ def process_message(message: Message, services: Services) -> MessageResult:
         conflicts=tuple(outcome.value for outcome in registered.conflicts),
         receive_count=message.receive_count,
     )
-
-
-def _reason(error: Exception) -> str:
-    for kind, reason in _RETRIED:
-        if isinstance(error, kind):
-            return reason
-    return UNEXPECTED_ERROR
 
 
 def _failed(message: Message, reason: str, error: str | None = None) -> MessageResult:
