@@ -1,6 +1,9 @@
 # Two execution roles: one for the registration function and one shared by the two operator
-# functions. Neither has write access to a bucket, a wildcard action or a wildcard resource,
-# and neither is granted the key here: the key policy names each use itself.
+# functions. Neither has write access to a bucket, a wildcard action or a wildcard resource.
+# The key policy names each use of the key. The roles' own policies also grant the one use
+# S3 documents as needing both: reading an evidence object's checksum, which HeadObject with
+# checksum mode does with kms:Decrypt and kms:GenerateDataKey, through S3 and for the
+# evidence bucket only.
 
 resource "aws_iam_role" "function" {
   for_each = local.role_names
@@ -13,6 +16,8 @@ resource "aws_iam_role_policy" "registration" {
   name = "registration"
   role = aws_iam_role.function["registration"].id
   policy = templatefile("${path.module}/policies/registration-role.json.tftpl", {
+    region              = var.region
+    key_arn             = aws_kms_key.registration.arn
     evidence_bucket_arn = local.bucket_arns.evidence
     cur_bucket_arn      = local.bucket_arns.cur
     table_arn           = local.table_arn
@@ -25,6 +30,8 @@ resource "aws_iam_role_policy" "operator" {
   name = "operator"
   role = aws_iam_role.function["operator"].id
   policy = templatefile("${path.module}/policies/operator-role.json.tftpl", {
+    region                   = var.region
+    key_arn                  = aws_kms_key.registration.arn
     evidence_bucket_arn      = local.bucket_arns.evidence
     cur_bucket_arn           = local.bucket_arns.cur
     table_arn                = local.table_arn

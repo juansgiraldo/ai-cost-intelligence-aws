@@ -299,6 +299,20 @@ run "the_registry_table_and_buckets_are_protected_and_encrypted" {
     ])
     error_message = "Every rendered policy is a JSON policy document."
   }
+  assert {
+    condition = alltrue([
+      for policy in [aws_iam_role_policy.registration.policy, aws_iam_role_policy.operator.policy] : [
+        for statement in jsondecode(policy).Statement : [statement.Resource, statement.Condition]
+        if statement.Sid == "ReadChecksumsOfEncryptedEvidence"
+        ] == [[aws_kms_key.registration.arn, {
+          StringEquals = {
+            "kms:ViaService"                   = "s3.us-east-1.amazonaws.com"
+            "kms:EncryptionContext:aws:s3:arn" = "arn:aws:s3:::example-evidence-bucket"
+          }
+      }]]
+    ])
+    error_message = "Each role reads evidence checksums with the registration key only, through S3, for the evidence bucket."
+  }
 }
 
 run "metrics_and_alarms_cover_both_failure_paths" {

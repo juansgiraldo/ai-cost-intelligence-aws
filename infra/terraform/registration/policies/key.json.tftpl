@@ -63,7 +63,7 @@
       "Sid": "FunctionsReadEvidenceObjects",
       "Effect": "Allow",
       "Principal": {"AWS": ${jsonencode(runtime_roles)}},
-      "Action": "kms:Decrypt",
+      "Action": ["kms:Decrypt", "kms:GenerateDataKey"],
       "Resource": "*",
       "Condition": {
         "StringEquals": {

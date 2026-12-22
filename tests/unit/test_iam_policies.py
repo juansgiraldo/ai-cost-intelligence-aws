@@ -4,14 +4,24 @@ checked statement by statement: who may do what, on which resource, under which 
 The templates use only two forms Terraform's `templatefile` understands, `${name}` inside a
 JSON string and `${jsonencode(name)}` as a whole value, so they are rendered here without
 Terraform. Each `templatefile` call in the configuration must pass exactly the names its
-template uses."""
+template uses.
+
+The execution roles are also checked against what the S3 reader actually sends: it is run
+on a client that records its requests, and every permission AWS documents for each request
+must be granted by the role and, for the key, by the key policy as well."""
 
 import json
 import re
+from datetime import UTC, datetime
+from fnmatch import fnmatchcase
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
+
+from ai_cost_intelligence.ingestion.protocols import ObjectLocation, VersionNotFound
+from ai_cost_intelligence.storage.s3 import S3Reader
 
 ROOT = Path(__file__).resolve().parents[2] / "infra" / "terraform" / "registration"
 POLICIES = ROOT / "policies"
@@ -28,6 +38,7 @@ DEPLOYER = f"arn:aws:iam::{ACCOUNT}:role/registration-deployer"
 OPERATOR = f"arn:aws:iam::{ACCOUNT}:role/registration-operator-person"
 REGISTRATION_ROLE = f"arn:aws:iam::{ACCOUNT}:role/ai-cost-registration-register"
 OPERATOR_ROLE = f"arn:aws:iam::{ACCOUNT}:role/ai-cost-registration-operator"
+KEY_ARN = f"arn:aws:kms:{REGION}:{ACCOUNT}:key/00000000-0000-4000-8000-000000000000"
 LOG_GROUPS = [
     f"arn:aws:logs:{REGION}:{ACCOUNT}:log-group:/aws/lambda/ai-cost-registration-{name}"
     for name in ("register", "repair", "complete-digest")
@@ -90,6 +101,8 @@ def _listed(value: str | list[str]) -> list[str]:
 
 
 REGISTRATION = {
+    "region": REGION,
+    "key_arn": KEY_ARN,
     "evidence_bucket_arn": EVIDENCE,
     "cur_bucket_arn": CUR,
     "table_arn": TABLE,
@@ -97,6 +110,8 @@ REGISTRATION = {
     "log_group_arn": LOG_GROUPS[0],
 }
 OPERATOR_ROLE_VALUES = {
+    "region": REGION,
+    "key_arn": KEY_ARN,
     "evidence_bucket_arn": EVIDENCE,
     "cur_bucket_arn": CUR,
     "table_arn": TABLE,
@@ -111,11 +126,30 @@ READS = {
     ),
     "TellMissingFromDenied": (["s3:ListBucket"], [EVIDENCE, CUR]),
 }
+CHECKSUM_KEY_USE = {
+    "Sid": "ReadChecksumsOfEncryptedEvidence",
+    "Effect": "Allow",
+    "Action": ["kms:Decrypt", "kms:GenerateDataKey"],
+    "Resource": KEY_ARN,
+    "Condition": {
+        "StringEquals": {
+            "kms:ViaService": f"s3.{REGION}.amazonaws.com",
+            "kms:EncryptionContext:aws:s3:arn": EVIDENCE,
+        }
+    },
+}
+SCOPED_KEY_USE = (["the registration key, through S3, for the evidence bucket"], [KEY_ARN])
 
 
 def _grants(document: dict[str, Any]) -> dict[str, tuple[list[str], list[str]]]:
+    """Each statement's actions and resources; only the key statement has a condition, and it
+    must be exactly the scoped one."""
     granted = {}
     for sid, statement in statements(document).items():
+        if sid == CHECKSUM_KEY_USE["Sid"]:
+            assert statement == CHECKSUM_KEY_USE
+            granted[sid] = SCOPED_KEY_USE
+            continue
         assert statement["Effect"] == "Allow" and "Condition" not in statement
         assert "NotAction" not in statement and "NotResource" not in statement
         granted[sid] = (_listed(statement["Action"]), _listed(statement["Resource"]))
@@ -125,6 +159,7 @@ def _grants(document: dict[str, Any]) -> dict[str, tuple[list[str], list[str]]]:
 def test_the_registration_role_reads_registers_consumes_and_logs_and_nothing_else() -> None:
     assert _grants(render("registration-role.json.tftpl", REGISTRATION)) == {
         **READS,
+        "ReadChecksumsOfEncryptedEvidence": SCOPED_KEY_USE,
         "RegisterInTheRegistry": (
             ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:UpdateItem"],
             [TABLE],
@@ -140,6 +175,7 @@ def test_the_registration_role_reads_registers_consumes_and_logs_and_nothing_els
 def test_the_operator_role_reads_and_updates_but_never_creates_or_consumes() -> None:
     assert _grants(render("operator-role.json.tftpl", OPERATOR_ROLE_VALUES)) == {
         **READS,
+        "ReadChecksumsOfEncryptedEvidence": SCOPED_KEY_USE,
         "UpdateRegistrations": (["dynamodb:GetItem", "dynamodb:UpdateItem"], [TABLE]),
         "WriteOwnLogs": (
             ["logs:CreateLogStream", "logs:PutLogEvents"],
@@ -155,8 +191,12 @@ def test_the_operator_role_reads_and_updates_but_never_creates_or_consumes() -> 
         ("operator-role.json.tftpl", OPERATOR_ROLE_VALUES),
     ],
 )
-def test_no_role_has_a_wildcard_write_or_key_access(template: str, values: dict[str, Any]) -> None:
-    for actions, resources in _grants(render(template, values)).values():
+def test_no_role_has_a_wildcard_or_a_write_and_reaches_the_key_only_as_scoped(
+    template: str, values: dict[str, Any]
+) -> None:
+    for sid, (actions, resources) in _grants(render(template, values)).items():
+        if sid == CHECKSUM_KEY_USE["Sid"]:
+            continue
         assert not any("*" in action for action in actions)
         assert all(resource.count("*") <= 1 and resource != "*" for resource in resources)
         assert not any(action.startswith(("s3:Put", "s3:Delete", "kms:")) for action in actions)
@@ -242,7 +282,7 @@ def test_every_principal_that_uses_the_key_is_scoped() -> None:
         ),
         "FunctionsReadEvidenceObjects": (
             {"AWS": [REGISTRATION_ROLE, OPERATOR_ROLE]},
-            "kms:Decrypt",
+            ["kms:Decrypt", "kms:GenerateDataKey"],
             {
                 "StringEquals": {
                     "kms:ViaService": f"s3.{REGION}.amazonaws.com",
@@ -294,6 +334,218 @@ def test_the_runtime_roles_reach_the_key_only_through_a_service() -> None:
         principals = _listed(statement["Principal"].get("AWS", []))
         if set(principals) & {REGISTRATION_ROLE, OPERATOR_ROLE}:
             assert "kms:ViaService" in statement["Condition"]["StringEquals"]
+
+
+# What the S3 reader requests, and what AWS documents each request as needing
+
+
+EVIDENCE_NAME = EVIDENCE.removeprefix("arn:aws:s3:::")
+CUR_NAME = CUR.removeprefix("arn:aws:s3:::")
+ENCRYPTED_WITH_THE_KEY = {EVIDENCE_NAME: True, CUR_NAME: False}
+"""The evidence bucket is encrypted with the registration key, with S3 Bucket Keys, whose
+encryption context is the bucket's ARN; the CUR bucket with SSE-S3, which uses no key of ours.
+`terraform test` checks both settings."""
+SENT_PARAMETERS = {"Bucket", "Key", "VersionId", "ExpectedBucketOwner", "ChecksumMode"}
+
+
+class _ClientError(Exception):
+    def __init__(self, code: str) -> None:
+        super().__init__(code)
+        self.response = {"Error": {"Code": code}}
+
+
+class _Body:
+    def iter_chunks(self, chunk_size: int) -> Any:
+        return iter([b"x"])
+
+    def close(self) -> None:
+        pass
+
+
+class RecordingS3:
+    """Answers as S3 does for one stored version, or as for a version that is missing, and
+    records every request the reader sends."""
+
+    def __init__(self, *, missing: bool = False) -> None:
+        self.requests: list[tuple[str, dict[str, Any]]] = []
+        self.missing = missing
+        self.exceptions = SimpleNamespace(ClientError=_ClientError)
+
+    def head_object(self, **parameters: Any) -> dict[str, Any]:
+        self.requests.append(("HeadObject", parameters))
+        if self.missing:
+            raise _ClientError("404")
+        return {
+            "VersionId": parameters["VersionId"],
+            "ContentLength": 1,
+            "ETag": '"etag"',
+            "LastModified": datetime(2026, 12, 1, tzinfo=UTC),
+        }
+
+    def get_object(self, **parameters: Any) -> dict[str, Any]:
+        self.requests.append(("GetObject", parameters))
+        if self.missing:
+            raise _ClientError("NoSuchVersion")
+        return {"VersionId": parameters["VersionId"], "Body": _Body()}
+
+
+def reader_requests(bucket: str) -> list[tuple[str, dict[str, Any]]]:
+    """Every request the reader sends to read a version's facts and bytes, and to tell a
+    missing version from a missing key."""
+    location = ObjectLocation(bucket=bucket, key="raw/object.json", version_id="v1")
+    present = RecordingS3()
+    S3Reader(present).head(location, ACCOUNT)
+    list(S3Reader(present).stream(location, ACCOUNT, 1024))
+    missing = RecordingS3(missing=True)
+    with pytest.raises(VersionNotFound):
+        S3Reader(missing).head(location, ACCOUNT)
+    return present.requests + missing.requests
+
+
+Need = tuple[str, str, dict[str, str]]
+
+
+def needs(operation: str, parameters: dict[str, Any]) -> list[Need]:
+    """The permissions one request needs, as action, resource and request context.
+
+    HeadObject and GetObject need `s3:GetObject`, and `s3:GetObjectVersion` for a named
+    version. HeadObject answers 404 for a missing object only with `s3:ListBucket` on the
+    bucket, which the reader needs to tell a missing version from a refusal. GetObject of an
+    object encrypted with a KMS key needs `kms:Decrypt`; HeadObject with checksum mode needs
+    `kms:Decrypt` and `kms:GenerateDataKey`, in both the identity policy and the key policy.
+    S3 calls KMS on the reader's behalf, with the bucket's ARN as encryption context."""
+    bucket = parameters["Bucket"]
+    bucket_arn = f"arn:aws:s3:::{bucket}"
+    object_arn = f"{bucket_arn}/{parameters['Key']}"
+    needed: list[Need] = [("s3:GetObject", object_arn, {})]
+    if "VersionId" in parameters:
+        needed.append(("s3:GetObjectVersion", object_arn, {}))
+    key_actions = []
+    if operation == "HeadObject":
+        needed.append(("s3:ListBucket", bucket_arn, {}))
+        if parameters.get("ChecksumMode") == "ENABLED":
+            key_actions = ["kms:Decrypt", "kms:GenerateDataKey"]
+    elif operation == "GetObject":
+        key_actions = ["kms:Decrypt"]
+    if ENCRYPTED_WITH_THE_KEY[bucket]:
+        through_s3 = {
+            "kms:ViaService": f"s3.{REGION}.amazonaws.com",
+            "kms:EncryptionContext:aws:s3:arn": bucket_arn,
+        }
+        needed += [(action, KEY_ARN, through_s3) for action in key_actions]
+    return needed
+
+
+def allows(
+    document: dict[str, Any],
+    action: str,
+    resource: str,
+    context: dict[str, str],
+    principal: str | None = None,
+) -> bool:
+    """Whether an Allow statement grants the action on the resource in this context. The
+    documents evaluated here hold no Deny and only these condition operators."""
+    for statement in document["Statement"]:
+        assert statement["Effect"] == "Allow"
+        if principal is not None and principal not in _listed(
+            statement["Principal"].get("AWS", [])
+        ):
+            continue
+        if not any(fnmatchcase(action, granted) for granted in _listed(statement["Action"])):
+            continue
+        if not any(fnmatchcase(resource, granted) for granted in _listed(statement["Resource"])):
+            continue
+        conditions = statement.get("Condition", {})
+        assert set(conditions) <= {"StringEquals", "ArnEquals"}
+        if all(
+            key in context and context[key] in _listed(value)
+            for operator in conditions.values()
+            for key, value in operator.items()
+        ):
+            return True
+    return False
+
+
+ROLES = [
+    ("registration-role.json.tftpl", REGISTRATION, REGISTRATION_ROLE),
+    ("operator-role.json.tftpl", OPERATOR_ROLE_VALUES, OPERATOR_ROLE),
+]
+
+
+def test_the_reader_sends_only_the_requests_modelled_here() -> None:
+    for bucket in (EVIDENCE_NAME, CUR_NAME):
+        requests = reader_requests(bucket)
+        assert [operation for operation, _ in requests] == [
+            "HeadObject",
+            "GetObject",
+            "HeadObject",
+            "GetObject",
+        ]
+        for operation, parameters in requests:
+            assert set(parameters) <= SENT_PARAMETERS, operation
+            assert parameters["VersionId"] == "v1"
+            assert parameters.get("ChecksumMode") == (
+                "ENABLED" if operation == "HeadObject" else None
+            )
+
+
+@pytest.mark.parametrize(("template", "values", "role"), ROLES)
+@pytest.mark.parametrize("bucket", [EVIDENCE_NAME, CUR_NAME])
+def test_each_role_and_the_key_policy_grant_everything_the_reader_requests(
+    template: str, values: dict[str, Any], role: str, bucket: str
+) -> None:
+    policy = render(template, values)
+    key_policy = render("key.json.tftpl", KEY)
+    for operation, parameters in reader_requests(bucket):
+        for action, resource, context in needs(operation, parameters):
+            assert allows(policy, action, resource, context), (operation, action, resource)
+            if action.startswith("kms:"):
+                assert allows(key_policy, action, "*", context, principal=role), (
+                    operation,
+                    action,
+                )
+
+
+@pytest.mark.parametrize(("template", "values", "role"), ROLES)
+def test_the_key_is_usable_only_through_s3_for_the_evidence_bucket(
+    template: str, values: dict[str, Any], role: str
+) -> None:
+    policy = render(template, values)
+    through_s3 = {"kms:ViaService": f"s3.{REGION}.amazonaws.com"}
+    evidence = {**through_s3, "kms:EncryptionContext:aws:s3:arn": EVIDENCE}
+    assert allows(policy, "kms:Decrypt", KEY_ARN, evidence)
+    another_key = f"arn:aws:kms:{REGION}:{ACCOUNT}:key/11111111-1111-4111-8111-111111111111"
+    refused = [
+        ("kms:Decrypt", KEY_ARN, {}),
+        ("kms:Decrypt", KEY_ARN, through_s3),
+        ("kms:Decrypt", KEY_ARN, {**through_s3, "kms:EncryptionContext:aws:s3:arn": CUR}),
+        ("kms:Decrypt", KEY_ARN, {**evidence, "kms:ViaService": f"sqs.{REGION}.amazonaws.com"}),
+        ("kms:Decrypt", another_key, evidence),
+        ("kms:Encrypt", KEY_ARN, evidence),
+        ("kms:ReEncryptFrom", KEY_ARN, evidence),
+        ("kms:CreateGrant", KEY_ARN, evidence),
+        ("kms:GenerateDataKeyWithoutPlaintext", KEY_ARN, evidence),
+    ]
+    for action, resource, context in refused:
+        assert not allows(policy, action, resource, context), (action, resource, context)
+
+
+@pytest.mark.parametrize(("template", "values", "role"), ROLES)
+def test_no_role_writes_or_deletes_in_either_bucket(
+    template: str, values: dict[str, Any], role: str
+) -> None:
+    policy = render(template, values)
+    for bucket in (EVIDENCE, CUR):
+        for action in (
+            "s3:PutObject",
+            "s3:PutObjectAcl",
+            "s3:DeleteObject",
+            "s3:DeleteObjectVersion",
+            "s3:RestoreObject",
+        ):
+            assert not allows(policy, action, f"{bucket}/raw/object.json", {}), action
+        for action in ("s3:PutBucketPolicy", "s3:PutBucketVersioning", "s3:DeleteBucket"):
+            assert not allows(policy, action, bucket, {}), action
 
 
 # The buckets

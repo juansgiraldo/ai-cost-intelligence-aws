@@ -14,6 +14,18 @@
       "Resource": ["${evidence_bucket_arn}", "${cur_bucket_arn}"]
     },
     {
+      "Sid": "ReadChecksumsOfEncryptedEvidence",
+      "Effect": "Allow",
+      "Action": ["kms:Decrypt", "kms:GenerateDataKey"],
+      "Resource": "${key_arn}",
+      "Condition": {
+        "StringEquals": {
+          "kms:ViaService": "s3.${region}.amazonaws.com",
+          "kms:EncryptionContext:aws:s3:arn": "${evidence_bucket_arn}"
+        }
+      }
+    },
+    {
       "Sid": "RegisterInTheRegistry",
       "Effect": "Allow",
       "Action": ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:UpdateItem"],
