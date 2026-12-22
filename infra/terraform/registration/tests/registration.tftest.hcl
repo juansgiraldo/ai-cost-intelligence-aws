@@ -315,8 +315,12 @@ run "the_registry_table_and_buckets_are_protected_and_encrypted" {
   }
 }
 
-run "metrics_and_alarms_cover_both_failure_paths" {
+run "alarms_tell_an_event_in_the_dead_letter_queue_from_one_eventbridge_failed_to_send_there" {
   command = apply
+
+  variables {
+    alarm_actions = ["arn:aws:sns:us-east-1:111122223333:registration-alarms"]
+  }
 
   assert {
     condition = {
@@ -342,6 +346,47 @@ run "metrics_and_alarms_cover_both_failure_paths" {
       "oldest-notification"   = ["ai-cost-registration-notifications", "ApproximateAgeOfOldestMessage", 3600]
     }
     error_message = "An alarm on each dead-letter queue and on the age of the main queue's oldest message."
+  }
+  assert {
+    condition = alltrue([
+      for alarm in aws_cloudwatch_metric_alarm.queue :
+      alarm.namespace == "AWS/SQS" && alarm.statistic == "Maximum" && keys(alarm.dimensions) == tolist(["QueueName"])
+    ])
+    error_message = "Every queue alarm reads a queue's own metric, by the queue's name alone."
+  }
+  # A message that reached the delivery dead-letter queue is visible in the queue the rule
+  # names as its dead-letter queue; an event EventBridge failed to send there never reaches
+  # any queue, so only the rule's own metric counts it.
+  assert {
+    condition = (
+      aws_cloudwatch_metric_alarm.queue["delivery-dead-letters"].dimensions.QueueName == aws_sqs_queue.queue["delivery"].name
+      && aws_cloudwatch_event_target.main_queue.dead_letter_config[0].arn == aws_sqs_queue.queue["delivery"].arn
+    )
+    error_message = "The delivery dead-letter alarm watches the queue the rule sends undeliverable events to."
+  }
+  assert {
+    condition = (
+      aws_cloudwatch_metric_alarm.undeliverable_events.namespace == "AWS/Events"
+      && aws_cloudwatch_metric_alarm.undeliverable_events.metric_name == "InvocationsFailedToBeSentToDlq"
+      && aws_cloudwatch_metric_alarm.undeliverable_events.dimensions == tomap({ RuleName = aws_cloudwatch_event_rule.object_created.name })
+    )
+    error_message = "The alarm on failures to send to the dead-letter queue reads EventBridge's metric for this rule alone, not a queue's."
+  }
+  assert {
+    condition = (
+      aws_cloudwatch_metric_alarm.undeliverable_events.statistic == "Sum"
+      && aws_cloudwatch_metric_alarm.undeliverable_events.comparison_operator == "GreaterThanThreshold"
+      && aws_cloudwatch_metric_alarm.undeliverable_events.threshold == 0
+      && aws_cloudwatch_metric_alarm.undeliverable_events.treat_missing_data == "notBreaching"
+    )
+    error_message = "Any event EventBridge failed to send to the dead-letter queue in a period raises the alarm."
+  }
+  assert {
+    condition = alltrue([
+      for alarm in concat(values(aws_cloudwatch_metric_alarm.queue), [aws_cloudwatch_metric_alarm.undeliverable_events]) :
+      tolist(alarm.alarm_actions) == var.alarm_actions && tolist(alarm.ok_actions) == var.alarm_actions
+    ])
+    error_message = "Every alarm notifies the configured alarm actions."
   }
 }
 

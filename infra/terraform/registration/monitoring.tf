@@ -1,5 +1,6 @@
 # Metrics from the functions' JSON log lines, as docs/raw-object-registration.md section 8
-# describes, and alarms on both failure paths.
+# describes; alarms on both dead-letter queues and the main queue's oldest message; and an
+# alarm on events EventBridge failed to send to its dead-letter queue.
 
 locals {
   metric_namespace = var.name_prefix
@@ -95,6 +96,25 @@ resource "aws_cloudwatch_metric_alarm" "queue" {
   evaluation_periods  = 1
   comparison_operator = "GreaterThanThreshold"
   threshold           = each.value.threshold
+  treat_missing_data  = "notBreaching"
+  alarm_actions       = var.alarm_actions
+  ok_actions          = var.alarm_actions
+}
+
+# An event EventBridge could neither deliver to the main queue nor send to the delivery
+# dead-letter queue is lost, and no queue alarm can see it: EventBridge counts it in
+# InvocationsFailedToBeSentToDlq, published only when non-zero, under the rule's name alone
+# for a rule on the default bus.
+resource "aws_cloudwatch_metric_alarm" "undeliverable_events" {
+  alarm_name          = "${var.name_prefix}-events-not-sent-to-dead-letter-queue"
+  namespace           = "AWS/Events"
+  metric_name         = "InvocationsFailedToBeSentToDlq"
+  dimensions          = { RuleName = aws_cloudwatch_event_rule.object_created.name }
+  statistic           = "Sum"
+  period              = 300
+  evaluation_periods  = 1
+  comparison_operator = "GreaterThanThreshold"
+  threshold           = 0
   treat_missing_data  = "notBreaching"
   alarm_actions       = var.alarm_actions
   ok_actions          = var.alarm_actions
