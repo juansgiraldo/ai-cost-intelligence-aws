@@ -8,11 +8,15 @@ nothing else; one that does not is refused before anything is read, so an operat
 runs on a guessed or defaulted identity, and a field the operation would not record, such as
 a reason given to digest completion, is refused rather than dropped.
 
-The operation id makes a request safe to send again. Each operation applies at most once
-per id, and a request whose operation already applied, because an earlier answer was lost or
-the operator sent it twice, returns `already_applied` without reading the version. A request
-that fails, or that is not started because too little time remains, is therefore sent
-again unchanged; a new operation id would be a new operation.
+The operation id makes a request safe to send again. An id names one operation on one
+registration: the first to apply under it records its kind and, for a repair, its reason,
+and an operation applies at most once per id. A request identical to one that already
+applied, because an earlier answer was lost or the operator sent it twice, returns
+`already_applied` without reading the version or writing. A request that reuses the id for
+the other operation, or for a repair with any other reason, is refused with
+`operation_id_conflict`; the operation recorded under the id is left as it is. A request
+that fails, or that is not started because too little time remains, is therefore sent again
+exactly as it was, under the same id; a new operation id would be a new operation.
 
 The answer, which is also what is logged, carries the operation, the object and operation
 ids, the outcome and, when they apply, a reason code, what became of each conflict recorded
@@ -146,11 +150,16 @@ def _required(event: Mapping[object, object], name: str) -> str:
     return value
 
 
+_UNREADABLE_CATEGORIES = frozenset({"Cc", "Cs", "Zl", "Zp"})
+"""Control characters, unpaired surrogates, and the line and paragraph separators U+2028 and
+U+2029, which would break the reason over lines as a newline does."""
+
+
 def _readable(reason: str) -> bool:
-    """One line of text, without control characters or unpaired surrogates, of a length a
-    reviewer reads."""
+    """One line of text, without control characters, line or paragraph separators or
+    unpaired surrogates, of a length a reviewer reads."""
     return len(reason) <= MAX_REASON_LENGTH and not any(
-        unicodedata.category(character) in ("Cc", "Cs") for character in reason
+        unicodedata.category(character) in _UNREADABLE_CATEGORIES for character in reason
     )
 
 
@@ -161,8 +170,10 @@ def run_operation(
 
     The operation starts only while more than `start_margin_seconds` remain. An operation
     that does not apply to the registration, `RepairRefused`, is reported as `refused`; it
-    read the item and wrote nothing. Any other exception is reported as `failed`, by its
-    reason and type."""
+    read the item and wrote nothing. That includes `operation_id_conflict`, an id already
+    taken by another operation; one that read the version before the id was taken records
+    what it found and is reported by its outcome, with that reason. Any other exception is
+    reported as `failed`, by its reason and type."""
     if start_margin_seconds < services.settings.time_margin_seconds:
         raise ValueError("the start margin must be at least registration's time margin")
     if services.budget.remaining_seconds() <= start_margin_seconds:

@@ -12,14 +12,18 @@ describes. The function answers with what became of it, and the same record is l
 answer is the result even when the operation did not apply: an invalid request, an operation
 refused for the registration's state, or a failure is answered, not raised, so it is meant
 to be read from a synchronous invocation. A request that failed or was not started is sent
-again unchanged; its operation id keeps it from applying twice.
+again exactly as it was, under the same operation id, which keeps it from applying twice; the
+same id with another reason, or for the other operation, is refused.
 
 The functions are configured, wired and log as `runtime` describes. A configuration that
 cannot be read fails the invocation, before any request is read. Each invocation's time
 budget is the time Lambda reports left; an operation starts only while more than
 `storage.timing.message_start_allowance()` remains. A repair hashes under registration's
-bounds. Digest completion hashes without them, so only the function's timeout bounds it, and
-a completion that the timeout ends has written nothing.
+bounds. Digest completion hashes without them, so only the function's timeout bounds it. An
+invocation that times out returns no answer: one ended while hashing has written no digest,
+but one ended after its update was sent may or may not have applied it. Either way the
+operator sends the exact request again under the same operation id, which completes the
+digest or is answered `already_applied` without reading the version.
 
 **Logging.** Every line's `event` is `registration_operation` or
 `registration_configuration_refused`. An operation line adds `operation`, `outcome` and,

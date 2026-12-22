@@ -268,6 +268,20 @@ def test_a_repair_that_failed_is_sent_again_unchanged_and_found_applied(backoff,
     _private_values_absent(capsys.readouterr().out)
 
 
+def test_a_repair_reason_changed_under_an_applied_id_is_refused_after_one_read(capsys) -> None:
+    """The applied entry records the first reason; a request under its id with another
+    reason reads the item, nothing from S3, writes nothing and quotes neither reason."""
+    object_id, item = _unreadable()
+    s3, dynamodb = _wired(dynamodb_answers=(_found(_repaired(object_id, item)),))
+    changed = "Version restored from the replica \u2014 ticket OPS-119"
+    answer = function.repair(_repair(object_id, reason=changed), Context())
+    assert (answer["outcome"], answer["reason"]) == ("refused", "operation_id_conflict")
+    assert s3.sent == [] and [sent.target.split(".")[-1] for sent in dynamodb.sent] == ["GetItem"]
+    out = capsys.readouterr().out
+    _private_values_absent(json.dumps(answer), out)
+    assert "OPS-119" not in json.dumps(answer) + out
+
+
 def test_a_refused_repair_reads_only_the_item_and_writes_nothing() -> None:
     object_id, item = _deferred()
     s3, dynamodb = _wired(dynamodb_answers=(_found(item),))

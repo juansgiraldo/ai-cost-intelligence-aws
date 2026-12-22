@@ -105,6 +105,8 @@ VALID_ID = "a" * 64
         (_repair_request(VALID_ID, reason="restored\nthen checked"), "invalid_reason"),
         (_repair_request(VALID_ID, reason="restored\x00"), "invalid_reason"),
         (_repair_request(VALID_ID, reason="restored \ud800"), "invalid_reason"),
+        (_repair_request(VALID_ID, reason="restored\u2028then checked"), "invalid_reason"),
+        (_repair_request(VALID_ID, reason="restored\u2029then checked"), "invalid_reason"),
         (_repair_request(VALID_ID, reason="x" * (MAX_REASON_LENGTH + 1)), "invalid_reason"),
         (_repair_request(VALID_ID, bucket=EVIDENCE_BUCKET), "unexpected_field"),
         (_repair_request(VALID_ID, operation=REPAIR), "unexpected_field"),
@@ -190,10 +192,140 @@ def test_a_repeated_repair_request_reads_nothing_and_changes_nothing() -> None:
     assert _handle(world, _repair_request(object_id)).outcome == "repaired"
     item, before = world.item(location), _untouched(world)
 
-    again = _handle(world, _repair_request(object_id, reason="a different reason"))
+    again = _handle(world, _repair_request(object_id))
     assert (again.outcome, again.reason) == ("already_applied", None)
     assert _untouched(world) == before and world.item(location) == item
+
+
+@pytest.mark.parametrize(
+    "changed",
+    ["a different reason", REASON + " ", REASON.replace("\u2014", "-"), REASON.upper()],
+)
+def test_a_repair_reason_changed_under_an_applied_operation_id_is_refused_unread(
+    changed: str,
+) -> None:
+    """The operation id is bound to the reason it applied with, compared exactly: the same
+    id with another reason is another operation, refused without reading the version, and
+    the recorded reason is left as the first request gave it."""
+    world = World()
+    location, object_id, hidden = unreadable_registration(world, DATA)
+    _restore(world, location, hidden)
+    assert _handle(world, _repair_request(object_id)).outcome == "repaired"
+    item, before = world.item(location), _untouched(world)
+
+    refused = _handle(world, _repair_request(object_id, reason=changed))
+    assert refused.record() == {
+        "event": "registration_operation",
+        "operation": REPAIR,
+        "outcome": "refused",
+        "object_id": object_id,
+        "operation_id": OPERATION_ID,
+        "reason": "operation_id_conflict",
+    }
+    assert _untouched(world) == before and world.item(location) == item
     assert item["repairs"][OPERATION_ID]["reason"] == REASON  # type: ignore[index]
+    assert changed not in json.dumps(refused.record())
+    _shows_nothing_private(refused)
+    assert _handle(world, _repair_request(object_id)).outcome == "already_applied"
+
+
+def _deferring_budget() -> FixedBudget:
+    """Enough time to start an operation, and too little left after that to hash."""
+    return FixedBudget(START_MARGIN + 1, cost=START_MARGIN)
+
+
+COMPLETION_ID = "complete-2026-12-22.1"
+
+
+def test_a_completion_under_a_repairs_operation_id_is_refused_and_a_fresh_id_completes() -> None:
+    """A repair that registers the version without its digest leaves the digest deferred.
+    Completing it under the repair's operation id would otherwise be answered as if it had
+    already applied; it is refused unread, and a new id completes the digest."""
+    world = World()
+    location, object_id, hidden = unreadable_registration(
+        world, DATA, checksum=sha256_checksum(DATA)
+    )
+    _restore(world, location, hidden)
+    repaired = _handle(world, _repair_request(object_id), budget=_deferring_budget())
+    assert repaired.outcome == "repaired"
+    item, before = world.item(location), _untouched(world)
+    assert item["processing_state"] == "registered" and item["digest_state"] == "deferred"
+
+    same_id = _handle(world, _completion_request(object_id), COMPLETE_DIGEST)
+    assert (same_id.outcome, same_id.reason) == ("refused", "operation_id_conflict")
+    assert _untouched(world) == before and world.item(location) == item
+
+    fresh = _completion_request(object_id, operation_id=COMPLETION_ID)
+    assert _handle(world, fresh, COMPLETE_DIGEST).outcome == "completed"
+    done = world.item(location)
+    assert done["content_sha256"] == hashlib.sha256(DATA).hexdigest()
+    assert done["digest_state"] == "verified" and done["s3_checksum_agreement"] == "match"
+    repairs = done["repairs"]
+    assert isinstance(repairs, dict) and sorted(repairs) == sorted([OPERATION_ID, COMPLETION_ID])
+    assert repairs[OPERATION_ID] == item["repairs"][OPERATION_ID]  # type: ignore[index]
+    assert repairs[COMPLETION_ID]["kind"] == "digest_completion"  # type: ignore[index]
+
+    assert _handle(world, _repair_request(object_id)).outcome == "already_applied"
+    assert _handle(world, fresh, COMPLETE_DIGEST).outcome == "already_applied"
+
+
+def test_a_repair_under_a_completions_operation_id_is_refused_unread() -> None:
+    world = World()
+    location, object_id = deferred_registration(world, DATA)
+    assert _handle(world, _completion_request(object_id), COMPLETE_DIGEST).outcome == "completed"
+    item, before = world.item(location), _untouched(world)
+
+    result = _handle(world, _repair_request(object_id))
+    assert (result.outcome, result.reason) == ("refused", "operation_id_conflict")
+    assert _untouched(world) == before and world.item(location) == item
+
+
+def test_concurrent_repairs_under_one_id_with_different_reasons_apply_only_the_winner() -> None:
+    """Two operators send the same operation id with different reasons. The first update
+    applies with its reason; the other, which had already read the version and found a
+    checksum mismatch the winner did not, keeps that finding and is told the id is taken."""
+    world = World()
+    location, object_id, hidden = unreadable_registration(world, DATA, checksum=wrong_checksum())
+    _restore(world, location, hidden)
+    winner_reason = "Restored by the storage team after the replication lag"
+    winners: list[OperationResult] = []
+
+    def winner() -> None:
+        request = _repair_request(object_id, reason=winner_reason)
+        winners.append(_handle(world, request, budget=_deferring_budget()))
+
+    world.registry.before.append(("update", winner))
+    loser = _handle(world, _repair_request(object_id))
+
+    assert [result.outcome for result in winners] == ["repaired"]
+    assert loser.record() == {
+        "event": "registration_operation",
+        "operation": REPAIR,
+        "outcome": "not_applied",
+        "object_id": object_id,
+        "operation_id": OPERATION_ID,
+        "reason": "operation_id_conflict",
+        "conflicts": ["recorded"],
+    }
+    _shows_nothing_private(loser)
+    item = world.item(location)
+    assert (item["processing_state"], item["state_version"]) == ("registered", 1)
+    assert item["digest_state"] == "deferred" and "content_sha256" not in item
+    assert list(item["repairs"]) == [OPERATION_ID]  # type: ignore[arg-type]
+    assert item["repairs"][OPERATION_ID]["reason"] == winner_reason  # type: ignore[index]
+    assert item["review_hold"] is True and item["conflict_count"] == 1
+
+    before = _untouched(world)
+    again = _handle(world, _repair_request(object_id))
+    assert (again.outcome, again.reason) == ("refused", "operation_id_conflict")
+    assert _untouched(world) == before and world.item(location) == item
+    resent = _handle(world, _repair_request(object_id, reason=winner_reason))
+    assert resent.outcome == "already_applied" and world.item(location) == item
+    fresh = _completion_request(object_id, operation_id=COMPLETION_ID)
+    assert _handle(world, fresh, COMPLETE_DIGEST).outcome == "completed"
+    done = world.item(location)
+    assert done["s3_checksum_agreement"] == "mismatch" and done["conflict_count"] == 1
+    assert done["repairs"][OPERATION_ID]["reason"] == winner_reason  # type: ignore[index]
 
 
 def test_a_repair_whose_answer_was_lost_is_sent_again_and_found_applied() -> None:

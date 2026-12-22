@@ -15,13 +15,20 @@ An operation that loses its update to a concurrent one has still read the versio
 it found is kept: its contradictions with the item as it now stands, and any checksum
 mismatch it computed, are recorded through the conflict operation, which sets the hold and
 leaves everything the winner wrote as it is. The operation id prevents the same operation
-from applying twice; it does not discard what a concurrent run of it read differently. A
-retry of an operation that already applied returns at once, without reading the version.
+from applying twice; it does not discard what a concurrent run of it read differently.
+
+An operation id names one operation on one item: the entry it keys in `repairs` records the
+operation's kind and, for a repair, the operator's reason, exactly as given. A retry with
+the same kind and reason returns `already_applied` at once, without reading the version or
+writing. The same id sent for another kind of operation, or for a repair with another
+reason, is a different operation under an id already taken: it is refused with
+`operation_id_conflict` before anything is read, and a run that read the version before the
+other operation took the id still records what it found and reports the same reason.
 """
 
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
-from enum import StrEnum
+from enum import Enum, StrEnum
 
 from ai_cost_intelligence.ingestion.checksums import Deferred, S3Checksum, agreement, hash_version
 from ai_cost_intelligence.ingestion.facts import ambiguity, compare_facts, mismatch
@@ -81,6 +88,11 @@ REPAIR_FIELDS = (
 )
 """The attributes a repair rewrites, with their companion reasons."""
 
+REPAIR_KIND = "repair"
+COMPLETION_KIND = "digest_completion"
+OPERATION_ID_CONFLICT = "operation_id_conflict"
+"""The reason an operation id already applied to the item for another operation."""
+
 
 class RepairRefused(Exception):
     """The operation does not apply to this item; nothing was read or written."""
@@ -126,8 +138,31 @@ def _load(
     return item, ObjectLocation(bucket, key, version_id), owner
 
 
-def _applied(item: Item, operation_id: str) -> bool:
-    return operation_id in (mapping(item, "repairs") or {})
+class _Prior(Enum):
+    """What the item's `repairs` holds under an operation id."""
+
+    NONE = "none"
+    SAME = "same"
+    OTHER = "other"
+
+
+def _prior(item: Item, operation_id: str, binding: dict[str, Attribute]) -> _Prior:
+    """Whether the operation id is unused, already applied for this operation (its entry
+    holds every field of `binding`, equal), or taken by another operation."""
+    entry = (mapping(item, "repairs") or {}).get(operation_id)
+    if entry is None:
+        return _Prior.NONE
+    if isinstance(entry, dict) and all(entry.get(name) == value for name, value in binding.items()):
+        return _Prior.SAME
+    return _Prior.OTHER
+
+
+def _replayed(item: Item, operation_id: str, binding: dict[str, Attribute]) -> bool:
+    """Whether this operation already applied under its id; refused when another did."""
+    prior = _prior(item, operation_id, binding)
+    if prior is _Prior.OTHER:
+        raise RepairRefused(OPERATION_ID_CONFLICT)
+    return prior is _Prior.SAME
 
 
 def _record(
@@ -182,7 +217,8 @@ def repair_registration(
     if not reason:
         raise RepairRefused("missing_reason")
     item, location, owner = _load(object_id, operation_id, services)
-    if _applied(item, operation_id):
+    binding: dict[str, Attribute] = {"kind": REPAIR_KIND, "reason": reason}
+    if _replayed(item, operation_id, binding):
         return RepairResult(RepairOutcome.ALREADY_APPLIED)
     if text(item, "processing_state") != State.UNREADABLE:
         raise RepairRefused("not_unreadable")
@@ -209,9 +245,8 @@ def repair_registration(
     observed["state_reason"] = state_reason
     observed["routes_digest"] = services.routes.digest
     record: dict[str, Attribute] = {
-        "kind": "repair",
+        **binding,
         "at": now,
-        "reason": reason,
         "previous_state_reason": text(item, "state_reason") or "unknown",
         "handler_version": services.settings.handler_version,
     }
@@ -233,13 +268,13 @@ def repair_registration(
 
     findings, contradicted = _findings(observed, failed, _listed(found), source="repair", at=now)
     recorded = _record(findings, object_id, services, failed)
+    prior = _prior(failed, operation_id, binding)
+    why = _why_not(failed, seen, prior)
     if contradicted:
-        return RepairResult(
-            RepairOutcome.CONTRADICTION, _why_not(failed, seen, operation_id), recorded
-        )
-    if _applied(failed, operation_id):
+        return RepairResult(RepairOutcome.CONTRADICTION, why, recorded)
+    if prior is _Prior.SAME:
         return RepairResult(RepairOutcome.ALREADY_APPLIED, conflicts=recorded)
-    return RepairResult(RepairOutcome.NOT_APPLIED, _why_not(failed, seen, operation_id), recorded)
+    return RepairResult(RepairOutcome.NOT_APPLIED, why, recorded)
 
 
 def _rewrite(
@@ -267,9 +302,11 @@ def _listed(found: Conflict | None) -> list[Conflict]:
     return [found] if found is not None else []
 
 
-def _why_not(item: Item, seen: int, operation_id: str) -> str:
-    if _applied(item, operation_id):
-        return "already_applied"
+def _why_not(item: Item, seen: int, prior: _Prior) -> str:
+    if prior is _Prior.SAME:
+        return RepairOutcome.ALREADY_APPLIED.value
+    if prior is _Prior.OTHER:
+        return OPERATION_ID_CONFLICT
     if text(item, "processing_state") != State.UNREADABLE:
         return "not_unreadable"
     if number(item, "state_version") != seen:
@@ -299,7 +336,8 @@ def complete_digest(object_id: str, operation_id: str, services: Services) -> Re
     found against the item as it now stands.
     """
     item, location, owner = _load(object_id, operation_id, services)
-    if _applied(item, operation_id):
+    binding: dict[str, Attribute] = {"kind": COMPLETION_KIND}
+    if _replayed(item, operation_id, binding):
         return RepairResult(RepairOutcome.ALREADY_APPLIED)
     if text(item, "processing_state") != State.REGISTERED:
         raise RepairRefused("not_registered_state")
@@ -343,7 +381,7 @@ def complete_digest(object_id: str, operation_id: str, services: Services) -> Re
             0, mismatch(checksum, digest.computed_checksum, source="digest_completion", at=now)
         )
     record: dict[str, Attribute] = {
-        "kind": "digest_completion",
+        **binding,
         "at": now,
         "handler_version": services.settings.handler_version,
     }
@@ -387,8 +425,12 @@ def complete_digest(object_id: str, operation_id: str, services: Services) -> Re
     observed: Item = {**stated, "content_sha256": digest.sha256}
     findings, contradicted = _findings(observed, failed, found, source="digest_completion", at=now)
     recorded = _record(findings, object_id, services, failed)
+    prior = _prior(failed, operation_id, binding)
+    taken = OPERATION_ID_CONFLICT if prior is _Prior.OTHER else None
     if contradicted:
-        return RepairResult(RepairOutcome.CONTRADICTION, conflicts=recorded)
-    if _applied(failed, operation_id):
+        return RepairResult(RepairOutcome.CONTRADICTION, taken, recorded)
+    if prior is _Prior.SAME:
         return RepairResult(RepairOutcome.ALREADY_APPLIED, conflicts=recorded)
+    if prior is _Prior.OTHER:
+        return RepairResult(RepairOutcome.NOT_APPLIED, taken, recorded)
     return RepairResult(RepairOutcome.ALREADY_COMPLETED, conflicts=recorded)
