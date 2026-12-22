@@ -235,7 +235,7 @@ The financial calculations live in a shared Python core. The local runner assemb
 | [`scenario/`](src/ai_cost_intelligence/scenario/) | Shared declarations, model catalog and strict input helpers. |
 | [`ingestion/`](src/ai_cost_intelligence/ingestion/) | Raw object registration logic, run offline against in-memory storage. |
 | [`storage/`](src/ai_cost_intelligence/storage/) | Adapters that read S3 and keep the registration registry in DynamoDB, tested offline and never run against AWS. |
-| [`entrypoints/`](src/ai_cost_intelligence/entrypoints/) | The Lambda function that registers each batch of queued S3 notifications through those adapters, answering with a partial batch response; tested offline, never deployed. |
+| [`entrypoints/`](src/ai_cost_intelligence/entrypoints/) | The Lambda function that registers each batch of queued S3 notifications through those adapters, answering with a partial batch response, and the functions an operator invokes to repair a registration or complete its digest; tested offline, never deployed. |
 | [`application/`](src/ai_cost_intelligence/application/) | Scenario loading and workflow orchestration. |
 | [`reporting/`](src/ai_cost_intelligence/reporting/) | JSON, Markdown and run-manifest generation, and reading a published run back. |
 | [`analyst/`](src/ai_cost_intelligence/analyst/) | The analyst: read-only tools, facts and evidence, typed answers and their checks, limits; `agent/` holds the LangGraph conversation and sessions, and `providers/` the Bedrock adapter. |
