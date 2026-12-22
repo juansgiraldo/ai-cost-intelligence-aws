@@ -13,6 +13,12 @@ take, as modeled below, stays within the margin:
   6 seconds: 18 seconds;
 - so opening the stream, then two writes: 20 + 2 x 18 = 56 seconds.
 
+A batch of notifications starts each one only while enough time remains for what a
+notification can do before that check, or without reaching it: `HeadObject`, then, for a
+missing version, the `GetObject` that names it, then two writes, 2 x 20 + 2 x 18 = 76
+seconds. A notification that reaches the check and passes it is covered by the margin from
+then on, and one that does not pass it defers its digest and only writes.
+
 Two writes cover every notification's usual path: the conditional put, and the update that
 records a duplicate or the notification's conflicts. Some paths need more. Recording
 conflicts is retried when another operation changed the conflict map meanwhile, and a
@@ -51,6 +57,9 @@ RETRY_AFTER_EXTRA_SECONDS = 5
 
 WRITES_AFTER_LAST_CHECK = 2
 """The registry writes the allowance covers after the margin's last check."""
+READS_BEFORE_FIRST_CHECK = 2
+"""The S3 calls a notification can make before the margin's first check, or without one:
+`HeadObject`, and the `GetObject` that names a missing version or key."""
 
 
 def retry_delay_allowance(attempt: int) -> float:
@@ -85,3 +94,12 @@ def allowance_after_last_check(writes: int = WRITES_AFTER_LAST_CHECK) -> float:
     opening the stream or reading one chunk, whichever is longer, then `writes` writes."""
     reading = max(s3_call_allowance(), float(S3_READ_TIMEOUT_SECONDS))
     return reading + writes * dynamodb_call_allowance()
+
+
+def message_start_allowance() -> float:
+    """The longest a notification can take without passing a check of the margin: its reads
+    before the first check, or both reads of a missing version, then its writes. A batch
+    starts a message only while more than this remains; a message that does pass a check is
+    covered by `allowance_after_last_check` from then on."""
+    reads = READS_BEFORE_FIRST_CHECK * s3_call_allowance()
+    return reads + WRITES_AFTER_LAST_CHECK * dynamodb_call_allowance()

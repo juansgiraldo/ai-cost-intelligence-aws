@@ -26,7 +26,8 @@ typecheck:
 	python -m mypy -p ai_cost_intelligence.ingestion $(STORAGE_WITHOUT_SDK)
 
 typecheck-aws:
-	python -m mypy -p ai_cost_intelligence.ingestion -p ai_cost_intelligence.storage
+	python -m mypy -p ai_cost_intelligence.ingestion -p ai_cost_intelligence.storage \
+		-p ai_cost_intelligence.entrypoints
 
 format:
 	python -m ruff format .

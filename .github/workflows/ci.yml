@@ -229,7 +229,7 @@ jobs:
                 sys.exit(f"agent, Bedrock or ui dependencies are installed: {found}" if found else 0)
                 PY
 
-            - name: Type check the registration package and every adapter strictly
+            - name: Type check the registration package, every adapter and the Lambda function strictly
               run: make typecheck-aws
 
             # Dummy credentials only, no instance metadata, no AWS configuration files and an

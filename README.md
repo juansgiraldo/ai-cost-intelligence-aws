@@ -234,7 +234,8 @@ The financial calculations live in a shared Python core. The local runner assemb
 | [`attribution/`](src/ai_cost_intelligence/attribution/) | Ownership resolution and allocation policies. |
 | [`scenario/`](src/ai_cost_intelligence/scenario/) | Shared declarations, model catalog and strict input helpers. |
 | [`ingestion/`](src/ai_cost_intelligence/ingestion/) | Raw object registration logic, run offline against in-memory storage. |
-| [`storage/`](src/ai_cost_intelligence/storage/) | Adapters that read S3 and keep the registration registry in DynamoDB, tested offline; no handler, and never run against AWS. |
+| [`storage/`](src/ai_cost_intelligence/storage/) | Adapters that read S3 and keep the registration registry in DynamoDB, tested offline and never run against AWS. |
+| [`entrypoints/`](src/ai_cost_intelligence/entrypoints/) | The Lambda function that registers each batch of queued S3 notifications through those adapters, answering with a partial batch response; tested offline, never deployed. |
 | [`application/`](src/ai_cost_intelligence/application/) | Scenario loading and workflow orchestration. |
 | [`reporting/`](src/ai_cost_intelligence/reporting/) | JSON, Markdown and run-manifest generation, and reading a published run back. |
 | [`analyst/`](src/ai_cost_intelligence/analyst/) | The analyst: read-only tools, facts and evidence, typed answers and their checks, limits; `agent/` holds the LangGraph conversation and sessions, and `providers/` the Bedrock adapter. |
@@ -316,7 +317,7 @@ Additional providers, currency conversion and dashboards are future extensions. 
 | [Testing](docs/testing.md) | Understand verification, scenario coverage and its limits. |
 | [Expected Answers](tests/expected/README.md) | Trace reported figures to independent worked calculations. |
 | [Architecture](docs/architecture.md) | See how the local workflow works and how it maps to the intended AWS design. |
-| [Raw Object Registration](docs/raw-object-registration.md) | Review how evidence files delivered to S3 are to be registered. The logic and its S3 and DynamoDB adapters are implemented and tested offline; no handler or infrastructure exists, and no adapter has been run against AWS. |
+| [Raw Object Registration](docs/raw-object-registration.md) | Review how evidence files delivered to S3 are to be registered. The logic, its S3 and DynamoDB adapters and the Lambda function that runs them are implemented and tested offline; no infrastructure exists, and none of it has been run on AWS. |
 | [Implementation Status](docs/implementation-status.md) | Check what is implemented and tested, what is planned, and which formats are synthetic. |
 | [Changelog](CHANGELOG.md) | Read the release notes. |
 

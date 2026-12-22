@@ -307,3 +307,58 @@ def test_a_malformed_execution_folder_is_an_unrecognized_object_without_a_batch(
         assert found.object_role == "unrecognized_object", key
         assert (found.batch_key, found.batch_reason) == (None, "layout_not_recognized")
         assert (found.scope_kind, found.scope_value) == ("payer_account", PAYER)
+
+
+# Strict JSON: a configuration that says two things, or a number that is not one, is refused.
+
+REPEATED = {
+    "owner_account": (
+        '"owner_account": "111122223333"',
+        '"owner_account": "111122223333", "owner_account": "999988887777"',
+    ),
+    "bucket": (
+        '"bucket": "amzn-s3-demo-bucket1"',
+        '"bucket": "amzn-s3-demo-bucket1", "bucket": "example-cur-bucket"',
+    ),
+    "key_prefix": ('"key_prefix": "bedrock/"', '"key_prefix": "bedrock/", "key_prefix": "x/"'),
+    "scope": ('"scope": {', '"scope": {"kind": "gateway_namespace", "namespace": "n"}, "scope": {'),
+    "schema": (
+        '"schema": "registration-routes/v1"',
+        '"schema": "registration-routes/v1", "schema": "registration-routes/v1"',
+    ),
+    "routes": ('"routes": [', '"routes": [], "routes": ['),
+}
+
+
+def _edited(old: str, new: str) -> bytes:
+    text = routes_document().decode()
+    assert old in text
+    return text.replace(old, new, 1).encode()
+
+
+@pytest.mark.parametrize("name", sorted(REPEATED))
+def test_a_repeated_key_at_any_level_is_refused(name: str) -> None:
+    assert "repeats a key" in _refused(_edited(*REPEATED[name]))
+
+
+@pytest.mark.parametrize("number", ["NaN", "Infinity", "-Infinity", "1e999", "-1e999"])
+@pytest.mark.parametrize("where", ["top", "nested"])
+def test_a_number_that_is_not_finite_is_refused_even_where_ignored(number, where) -> None:
+    if where == "top":
+        document = _edited('"schema": ', f'"unused": {number}, "schema": ')
+    else:
+        document = _edited('"scope": {', f'"unused": [{{"deep": {number}}}], "scope": {{')
+    assert "not finite" in _refused(document)
+
+
+def test_a_refusal_of_the_json_names_no_value_from_the_document() -> None:
+    message = _refused(_edited(*REPEATED["owner_account"]))
+    assert "111122223333" not in message and "999988887777" not in message
+    assert OWNER not in _refused(b'{"schema": "registration-routes/v1", ' + OWNER.encode())
+
+
+def test_finite_numbers_still_load_where_they_are_ignored() -> None:
+    document = _edited(
+        '"schema": ', '"unused": [0, -0.0, 1.5e3, 123456789012345678901234567890], "schema": '
+    )
+    assert load_routes(document).owner(EVIDENCE_BUCKET) == OWNER
