@@ -8,9 +8,11 @@ functions never use the SDK the Lambda runtime provides; and the reviewed route
 configuration, as `routes.json` at the package's root, where `REGISTRATION_ROUTES_FILE`
 names it. A route configuration that registration would refuse is refused here.
 
-The same inputs give the same bytes: the project's wheel is built from its tracked files with
-the build backend pinned in `constraints/lambda-build.txt`, every entry is stored
-uncompressed, in path order, with a fixed time and mode, and nothing compiled is included.
+The same inputs give the same bytes, whatever machine builds them: the project's wheel is
+built from its tracked files with the build backend pinned in `constraints/lambda-build.txt`;
+every wheel is unpacked as published, never installed by pip, which would write files naming
+the machine's interpreter and its own version; every entry is stored uncompressed, in path
+order, with a fixed time and mode; and nothing compiled is included.
 The build writes the zip and a manifest beside it, `registration-lambda.json`, recording the
 package's SHA-256, the route configuration's SHA-256 (the `routes_digest` every
 registration records), and each bundled distribution's version. Terraform reads the
@@ -125,30 +127,38 @@ def build_project_wheel(repository: Path, work: Path) -> Path:
 
 def unpack_wheel(wheel: Path, staging: Path) -> None:
     """Install a pure-Python wheel by unpacking it, which is all installing one does apart
-    from scripts, which a Lambda function has no use for."""
+    from its scripts, which a Lambda function has no use for and which are left out. Its
+    metadata, its record of files included, is kept exactly as published. Any other part of
+    a `.data` directory is refused."""
     with zipfile.ZipFile(wheel) as archive:
-        names = archive.namelist()
-        if any(".data/" in name for name in names):
-            raise BuildError(f"{wheel.name} has a .data directory, which is not unpacked")
-        archive.extractall(staging)
+        members = []
+        for name in archive.namelist():
+            top, _, rest = name.partition("/")
+            if not top.endswith(".data"):
+                members.append(name)
+            elif not rest.startswith("scripts/"):
+                raise BuildError(f"{wheel.name} has {name}, which is not unpacked")
+        archive.extractall(staging, members)
 
 
-def install_dependencies(staging: Path) -> None:
+def install_dependencies(work: Path, staging: Path) -> None:
+    """Download the pinned wheels, checking each against its hash, and unpack them."""
+    downloads = work / "downloads"
     _pip(
-        "install",
+        "download",
         "--quiet",
         "--no-deps",
-        "--no-compile",
         "--only-binary",
         ":all:",
         "--require-hashes",
         *TARGET,
-        "--target",
-        str(staging),
+        "--dest",
+        str(downloads),
         "-r",
         str(RUNTIME_LOCK),
     )
-    shutil.rmtree(staging / "bin", ignore_errors=True)
+    for wheel in sorted(downloads.glob("*.whl")):
+        unpack_wheel(wheel, staging)
 
 
 def _metadata(dist_info: Path, name: str) -> list[tuple[str, str]]:
@@ -272,7 +282,7 @@ def build(routes_file: Path, output: Path) -> dict[str, object]:
         staging = work / "package"
         staging.mkdir()
         unpack_wheel(build_project_wheel(REPOSITORY, work), staging)
-        install_dependencies(staging)
+        install_dependencies(work, staging)
         (staging / ROUTES_NAME).write_bytes(routes)
         check_pure(staging)
         check_closure(staging)

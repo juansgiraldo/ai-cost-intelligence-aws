@@ -1,7 +1,8 @@
 """The Lambda deployment package's build, without downloading anything: the pinned wheels
-agree with the tested versions, the zip's bytes depend only on its paths and contents, and a
-package that is not pure Python, misses a dependency or carries a refused route
-configuration is refused. CI builds the package twice from the index and compares them."""
+agree with the tested versions, a wheel is unpacked as published without its scripts, the
+zip's bytes depend only on its paths and contents, and a package that is not pure Python,
+misses a dependency or carries a refused route configuration is refused. CI builds the
+package twice from the index and compares them."""
 
 import base64
 import hashlib
@@ -69,6 +70,51 @@ def test_the_bundled_packages_are_the_aws_extras_tested_versions() -> None:
 
 def test_the_build_backend_is_pinned_by_hash() -> None:
     assert set(_pins(build.BUILD_LOCK)) == {"setuptools"}
+
+
+# Unpacking a wheel
+
+
+RECORD = b"tool/__init__.py,sha256=abc,0\r\ntool-1.0.data/scripts/tool.py,sha256=def,9\r\n"
+
+
+def _wheel(path: Path, files: dict[str, bytes]) -> Path:
+    with zipfile.ZipFile(path, "w") as archive:
+        for name, data in files.items():
+            archive.writestr(name, data)
+    return path
+
+
+def test_a_wheel_is_unpacked_as_published_without_its_scripts(tmp_path: Path) -> None:
+    wheel = _wheel(
+        tmp_path / "tool-1.0-py3-none-any.whl",
+        {
+            "tool/__init__.py": b"",
+            "tool-1.0.data/scripts/tool.py": b"#!python\n",
+            "tool-1.0.dist-info/RECORD": RECORD,
+        },
+    )
+    staging = tmp_path / "staging"
+    build.unpack_wheel(wheel, staging)
+    unpacked = sorted(path.relative_to(staging).as_posix() for path in staging.rglob("*"))
+    assert unpacked == [
+        "tool",
+        "tool-1.0.dist-info",
+        "tool-1.0.dist-info/RECORD",
+        "tool/__init__.py",
+    ]
+    assert (staging / "tool-1.0.dist-info" / "RECORD").read_bytes() == RECORD
+
+
+@pytest.mark.parametrize("part", ["purelib", "platlib", "headers", "data"])
+def test_any_other_part_of_a_data_directory_is_refused(tmp_path: Path, part: str) -> None:
+    wheel = _wheel(
+        tmp_path / "tool-1.0-py3-none-any.whl",
+        {"tool/__init__.py": b"", f"tool-1.0.data/{part}/extra.py": b""},
+    )
+    with pytest.raises(build.BuildError, match=f"tool-1.0.data/{part}/extra.py"):
+        build.unpack_wheel(wheel, tmp_path / "staging")
+    assert not (tmp_path / "staging").exists()
 
 
 # The zip
