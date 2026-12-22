@@ -19,4 +19,4 @@ Every change, including the maintainer's own, reaches `main` through a pull requ
 5. **Before merging,** review the final diff as a whole and confirm that every CI job passed on the final commit.
 6. **Squash merge,** so each pull request becomes one commit on `main`, with a title that describes the change. The branch is deleted automatically after the merge.
 
-CI stays offline: tests block network access, and no job deploys anything, calls a model or uses a paid service. Workflow actions are pinned to commit SHAs, and the workflow's token can only read the repository's contents. A new CI job is added to the required checks when it is introduced.
+CI stays offline: tests block network access, and no job deploys anything, contacts AWS, calls a model or uses a paid service. The infrastructure job downloads only the pinned wheels for the Lambda package and the locked Terraform provider, and tests the Terraform against a mocked provider. Workflow actions are pinned to commit SHAs, and the workflow's token can only read the repository's contents. A new CI job is added to the required checks when it is introduced.
