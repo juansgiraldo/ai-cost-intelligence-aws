@@ -1,0 +1,38 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "DenyInsecureTransport",
+      "Effect": "Deny",
+      "Principal": "*",
+      "Action": "s3:*",
+      "Resource": ["${bucket_arn}", "${bucket_arn}/*"],
+      "Condition": {"Bool": {"aws:SecureTransport": "false"}}
+    },
+    {
+      "Sid": "OnlyAdministratorsChangeProtection",
+      "Effect": "Deny",
+      "Principal": "*",
+      "Action": [
+        "s3:DeleteBucketPolicy",
+        "s3:DeleteObjectVersion",
+        "s3:PutBucketPolicy",
+        "s3:PutBucketVersioning",
+        "s3:PutLifecycleConfiguration"
+      ],
+      "Resource": ["${bucket_arn}", "${bucket_arn}/*"],
+      "Condition": {"ArnNotEquals": {"aws:PrincipalArn": ${jsonencode(protected_by)}}}
+    },
+    {
+      "Sid": "DataExportsWritesExports",
+      "Effect": "Allow",
+      "Principal": {"Service": "bcm-data-exports.amazonaws.com"},
+      "Action": "s3:PutObject",
+      "Resource": "${bucket_arn}/*",
+      "Condition": {
+        "StringEquals": {"aws:SourceAccount": "${account_id}"},
+        "ArnLike": {"aws:SourceArn": "arn:aws:bcm-data-exports:us-east-1:${account_id}:export/*"}
+      }
+    }
+  ]
+}

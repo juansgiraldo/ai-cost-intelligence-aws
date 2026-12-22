@@ -1,0 +1,35 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "ReadRawObjectVersions",
+      "Effect": "Allow",
+      "Action": ["s3:GetObject", "s3:GetObjectVersion"],
+      "Resource": ["${evidence_bucket_arn}/*", "${cur_bucket_arn}/*"]
+    },
+    {
+      "Sid": "TellMissingFromDenied",
+      "Effect": "Allow",
+      "Action": "s3:ListBucket",
+      "Resource": ["${evidence_bucket_arn}", "${cur_bucket_arn}"]
+    },
+    {
+      "Sid": "RegisterInTheRegistry",
+      "Effect": "Allow",
+      "Action": ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:UpdateItem"],
+      "Resource": "${table_arn}"
+    },
+    {
+      "Sid": "ConsumeTheMainQueue",
+      "Effect": "Allow",
+      "Action": ["sqs:ReceiveMessage", "sqs:DeleteMessage", "sqs:GetQueueAttributes"],
+      "Resource": "${queue_arn}"
+    },
+    {
+      "Sid": "WriteOwnLog",
+      "Effect": "Allow",
+      "Action": ["logs:CreateLogStream", "logs:PutLogEvents"],
+      "Resource": "${log_group_arn}:*"
+    }
+  ]
+}
