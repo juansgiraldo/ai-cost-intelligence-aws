@@ -485,6 +485,70 @@ run "a_named_validation_writer_may_upload_both_buckets_and_encrypt_evidence_only
   }
 }
 
+run "role_arns_with_iam_paths_resolve_to_their_role_names" {
+  command = apply
+
+  variables {
+    administrator_role_arn     = "arn:aws:iam::111122223333:role/sandbox/admins/registration-administrator"
+    deployer_role_arn          = "arn:aws:iam::111122223333:role/sandbox/registration-deployer"
+    operator_role_arn          = "arn:aws:iam::111122223333:role/people/registration-operator-person"
+    validation_writer_role_arn = "arn:aws:iam::111122223333:role/sandbox/registration-validation-writer"
+  }
+
+  assert {
+    condition = local.role_input_names == {
+      administrator     = "registration-administrator"
+      deployer          = "registration-deployer"
+      operator          = "registration-operator-person"
+      validation_writer = "registration-validation-writer"
+    }
+    error_message = "Each role ARN resolves to the role name after its path."
+  }
+  assert {
+    condition = (
+      aws_iam_role_policy_attachment.operator_access.role == "registration-operator-person"
+      && aws_iam_role_policy_attachment.validation_writer[0].role == "registration-validation-writer"
+    )
+    error_message = "Policies are attached by role name, whatever the path."
+  }
+  assert {
+    condition     = jsondecode(aws_kms_key.registration.policy).Statement[0].Principal.AWS == [var.administrator_role_arn, var.deployer_role_arn]
+    error_message = "The key policy names the administrators by their full ARNs, path included."
+  }
+}
+
+run "an_administrator_that_is_the_deployer_is_refused" {
+  command = plan
+  variables {
+    deployer_role_arn = "arn:aws:iam::111122223333:role/registration-administrator"
+  }
+  expect_failures = [terraform_data.checked_inputs]
+}
+
+run "an_administrator_that_is_the_operator_is_refused" {
+  command = plan
+  variables {
+    operator_role_arn = "arn:aws:iam::111122223333:role/registration-administrator"
+  }
+  expect_failures = [terraform_data.checked_inputs]
+}
+
+run "an_administrator_that_is_the_validation_writer_is_refused" {
+  command = plan
+  variables {
+    validation_writer_role_arn = "arn:aws:iam::111122223333:role/registration-administrator"
+  }
+  expect_failures = [terraform_data.checked_inputs]
+}
+
+run "the_same_role_name_under_another_path_is_the_same_role" {
+  command = plan
+  variables {
+    validation_writer_role_arn = "arn:aws:iam::111122223333:role/elsewhere/registration-administrator"
+  }
+  expect_failures = [terraform_data.checked_inputs]
+}
+
 run "a_validation_writer_that_is_the_operator_is_refused" {
   command = plan
   variables {

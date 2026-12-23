@@ -57,7 +57,7 @@ resource "aws_iam_policy" "operator_access" {
 }
 
 resource "aws_iam_role_policy_attachment" "operator_access" {
-  role       = local.operator_role[0]
+  role       = local.operator_role
   policy_arn = aws_iam_policy.operator_access.arn
 
   depends_on = [terraform_data.checked_inputs]
@@ -81,7 +81,7 @@ resource "aws_iam_policy" "validation_writer" {
 resource "aws_iam_role_policy_attachment" "validation_writer" {
   count = var.validation_writer_role_arn == null ? 0 : 1
 
-  role       = local.validation_writer_role[0]
+  role       = local.validation_writer_role
   policy_arn = aws_iam_policy.validation_writer[0].arn
 
   depends_on = [terraform_data.checked_inputs]

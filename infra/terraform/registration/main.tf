@@ -64,12 +64,22 @@ locals {
 
   function_arns = { for key, name in local.function_names : key => "arn:${local.partition}:lambda:${var.region}:${var.account_id}:function:${name}" }
 
-  # The role name is the last segment of a role ARN, after any path.
-  role_arn_pattern = "^arn:${local.partition}:iam::${var.account_id}:role/(?:[^/]+/)*([^/]+)$"
-  operator_role    = one(regexall(local.role_arn_pattern, var.operator_role_arn))
-  validation_writer_role = (
-    var.validation_writer_role_arn == null ? null : one(regexall(local.role_arn_pattern, var.validation_writer_role_arn))
+  # A role in account_id, with or without an IAM path: the path is any printable characters
+  # ending in "/", and the role name, which IAM keeps unique in an account whatever the path,
+  # is what follows it. Every role given as input is resolved to its name, the form IAM and
+  # an AWS Budgets stop action name it by; an ARN that is not such a role resolves to null.
+  role_arn_pattern = "^arn:${local.partition}:iam::${var.account_id}:role/(?:[!-~]*/)?([A-Za-z0-9_+=,.@-]{1,64})$"
+  role_inputs = merge(
+    {
+      administrator = var.administrator_role_arn
+      deployer      = var.deployer_role_arn
+      operator      = var.operator_role_arn
+    },
+    var.validation_writer_role_arn == null ? {} : { validation_writer = var.validation_writer_role_arn },
   )
+  role_input_names       = { for role, arn in local.role_inputs : role => try(regex(local.role_arn_pattern, arn)[0], null) }
+  operator_role          = local.role_input_names.operator
+  validation_writer_role = lookup(local.role_input_names, "validation_writer", null)
 
   # The six-fold rule Lambda documents for a queue its event source mapping consumes.
   minimum_visibility_timeout = 6 * var.registration_timeout_seconds + var.maximum_batching_window_seconds
@@ -94,19 +104,13 @@ resource "terraform_data" "checked_inputs" {
       error_message = "routes_file is not the route configuration the package was built with."
     }
     precondition {
-      condition     = local.operator_role != null
-      error_message = "operator_role_arn must be the ARN of a role in account_id."
+      condition     = alltrue([for name in values(local.role_input_names) : name != null])
+      error_message = "administrator_role_arn, deployer_role_arn, operator_role_arn and validation_writer_role_arn, when set, must each be the ARN of a role in account_id."
     }
     precondition {
-      condition     = var.validation_writer_role_arn == null || local.validation_writer_role != null
-      error_message = "validation_writer_role_arn, when set, must be the ARN of a role in account_id."
-    }
-    precondition {
-      condition = var.validation_writer_role_arn == null || !contains(
-        [var.administrator_role_arn, var.deployer_role_arn, var.operator_role_arn],
-        coalesce(var.validation_writer_role_arn, "none"),
-      )
-      error_message = "validation_writer_role_arn must be a role of its own, not the administrator, deployer or operator role."
+      # Compared by name, since IAM keeps role names unique in an account whatever the path.
+      condition     = length(distinct(values(local.role_input_names))) == length(local.role_input_names)
+      error_message = "The administrator, deployer, operator and validation writer roles must all be different roles."
     }
     precondition {
       condition     = var.evidence_bucket_name != var.cur_bucket_name

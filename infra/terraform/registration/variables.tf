@@ -49,7 +49,7 @@ variable "bedrock_log_prefix" {
 }
 
 variable "administrator_role_arn" {
-  description = "The role that administers the key and is the only principal, with the deployer, allowed to change bucket versioning, policies and lifecycle or delete object versions."
+  description = "The role that administers the key and is the only principal, with the deployer, allowed to change bucket versioning, policies and lifecycle or delete object versions. Like every role input, it must be a role in account_id, with or without an IAM path, and different from the deployer, operator and validation writer roles."
   type        = string
 }
 
