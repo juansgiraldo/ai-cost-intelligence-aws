@@ -1,0 +1,28 @@
+{
+  "AccountId": "<sandbox-account-id>",
+  "BudgetName": "registration-sandbox-validation",
+  "NotificationType": "ACTUAL",
+  "ActionType": "APPLY_IAM_POLICY",
+  "ActionThreshold": {
+    "ActionThresholdValue": 10.0,
+    "ActionThresholdType": "ABSOLUTE_VALUE"
+  },
+  "Definition": {
+    "IamActionDefinition": {
+      "PolicyArn": "arn:aws:iam::<sandbox-account-id>:policy/registration-sandbox-validation-stop",
+      "Roles": [
+        "<deployer-role-name>",
+        "<operator-role-name>",
+        "<validation-writer-role-name>"
+      ]
+    }
+  },
+  "ExecutionRoleArn": "arn:aws:iam::<sandbox-account-id>:role/<budget-action-role-name>",
+  "ApprovalModel": "AUTOMATIC",
+  "Subscribers": [
+    {
+      "SubscriptionType": "EMAIL",
+      "Address": "<notification-address>"
+    }
+  ]
+}

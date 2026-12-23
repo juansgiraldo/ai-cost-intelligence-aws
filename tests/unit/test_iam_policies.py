@@ -801,3 +801,100 @@ def test_only_the_rule_sends_to_a_queue_it_targets() -> None:
             "Condition": {"Bool": {"aws:SecureTransport": "false"}},
         },
     }
+
+
+# The sandbox validation's budget stop action, and the teardown it must never block
+
+
+SANDBOX = ROOT.parents[1] / "sandbox-validation"
+WORKING_ROLES = ["<deployer-role-name>", "<operator-role-name>", "<validation-writer-role-name>"]
+TEARDOWN_ON_BUCKETS = [
+    ("s3:DeleteObjectVersion", "/*"),
+    ("s3:DeleteObject", "/*"),
+    ("s3:ListBucketVersions", ""),
+    ("s3:DeleteBucketPolicy", ""),
+    ("s3:DeleteBucket", ""),
+]
+TEARDOWN_ON_KEY = ["kms:DescribeKey", "kms:DeleteAlias", "kms:ScheduleKeyDeletion"]
+
+
+def _sandbox(name: str) -> dict[str, Any]:
+    document: dict[str, Any] = json.loads((SANDBOX / name).read_text("utf-8"))
+    return document
+
+
+def _denied(document: dict[str, Any], action: str, resource: str, principal: str) -> bool:
+    """Whether a Deny statement of a bucket or queue policy refuses a request made over TLS.
+    The policies here deny only with these two conditions."""
+    for statement in document["Statement"]:
+        if statement["Effect"] != "Deny":
+            continue
+        if not any(fnmatchcase(action, denied) for denied in _listed(statement["Action"])):
+            continue
+        if not any(fnmatchcase(resource, denied) for denied in _listed(statement["Resource"])):
+            continue
+        condition = statement["Condition"]
+        assert set(condition) <= {"Bool", "ArnNotEquals"}
+        if condition.get("Bool") == {"aws:SecureTransport": "false"}:
+            continue
+        if principal not in condition["ArnNotEquals"]["aws:PrincipalArn"]:
+            return True
+    return False
+
+
+def test_the_budget_stop_action_applies_a_deny_policy_to_the_working_roles_only() -> None:
+    action = _sandbox("budget-action.json")
+    assert action["ActionType"] == "APPLY_IAM_POLICY", "an SCP would also bind the administrator"
+    assert (action["ApprovalModel"], action["NotificationType"]) == ("AUTOMATIC", "ACTUAL")
+    assert action["ActionThreshold"] == {
+        "ActionThresholdValue": 10.0,
+        "ActionThresholdType": "ABSOLUTE_VALUE",
+    }
+    assert action["Definition"] == {
+        "IamActionDefinition": {
+            "PolicyArn": "arn:aws:iam::<sandbox-account-id>:policy/registration-sandbox-validation-stop",
+            "Roles": WORKING_ROLES,
+        }
+    }
+    assert "administrator" not in json.dumps(action["Definition"])
+    (stop,) = statements(_sandbox("stop-policy.json")).values()
+    assert stop == {
+        "Sid": "StopTheSandboxValidation",
+        "Effect": "Deny",
+        "Action": "*",
+        "Resource": "*",
+    }
+
+
+def test_the_sandbox_files_hold_placeholders_and_no_account() -> None:
+    for path in SANDBOX.iterdir():
+        text = path.read_text("utf-8")
+        assert re.search(r"[0-9]{12}", text) is None, path.name
+        assert "@" not in text, path.name
+
+
+@pytest.mark.parametrize(
+    ("template", "bucket", "values"),
+    [
+        ("evidence-bucket.json.tftpl", EVIDENCE, EVIDENCE_VALUES),
+        ("cur-bucket.json.tftpl", CUR, {"account_id": ACCOUNT}),
+    ],
+)
+def test_no_bucket_policy_keeps_the_administrator_from_emptying_and_deleting_its_bucket(
+    template: str, bucket: str, values: dict[str, Any]
+) -> None:
+    policy = render(
+        template, {"bucket_arn": bucket, "protected_by": [ADMINISTRATOR, DEPLOYER], **values}
+    )
+    for action, suffix in TEARDOWN_ON_BUCKETS:
+        assert not _denied(policy, action, bucket + suffix, ADMINISTRATOR), action
+    anyone_else = f"arn:aws:iam::{ACCOUNT}:role/someone-else"
+    assert _denied(policy, "s3:DeleteObjectVersion", f"{bucket}/*", anyone_else)
+
+
+def test_the_key_and_queue_policies_leave_the_teardown_to_the_administrator() -> None:
+    key = render("key.json.tftpl", KEY)
+    for action in TEARDOWN_ON_KEY:
+        assert allows(key, action, "*", {}, principal=ADMINISTRATOR), action
+    queue = render("queue-from-rule.json.tftpl", {"queue_arn": QUEUE, "rule_arn": RULE})
+    assert not _denied(queue, "sqs:DeleteQueue", QUEUE, ADMINISTRATOR)
