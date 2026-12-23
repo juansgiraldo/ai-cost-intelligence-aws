@@ -1,0 +1,142 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "AdministerTheKeyWithoutUsingIt",
+      "Effect": "Allow",
+      "Principal": {"AWS": ${jsonencode(administrators)}},
+      "Action": [
+        "kms:CancelKeyDeletion",
+        "kms:CreateAlias",
+        "kms:DeleteAlias",
+        "kms:DescribeKey",
+        "kms:DisableKey",
+        "kms:DisableKeyRotation",
+        "kms:EnableKey",
+        "kms:EnableKeyRotation",
+        "kms:GetKeyPolicy",
+        "kms:GetKeyRotationStatus",
+        "kms:ListGrants",
+        "kms:ListKeyPolicies",
+        "kms:ListResourceTags",
+        "kms:PutKeyPolicy",
+        "kms:RevokeGrant",
+        "kms:ScheduleKeyDeletion",
+        "kms:TagResource",
+        "kms:UntagResource",
+        "kms:UpdateAlias",
+        "kms:UpdateKeyDescription"
+      ],
+      "Resource": "*"
+    },
+    {
+      "Sid": "DeployerSelectsTheKeyForTheTable",
+      "Effect": "Allow",
+      "Principal": {"AWS": "${deployer}"},
+      "Action": [
+        "kms:CreateGrant",
+        "kms:Decrypt",
+        "kms:DescribeKey",
+        "kms:Encrypt",
+        "kms:GenerateDataKey*",
+        "kms:ReEncrypt*"
+      ],
+      "Resource": "*",
+      "Condition": {"StringEquals": {"kms:ViaService": "dynamodb.${region}.amazonaws.com"}}
+    },
+    {
+      "Sid": "FunctionsUseTheTable",
+      "Effect": "Allow",
+      "Principal": {"AWS": ${jsonencode(runtime_roles)}},
+      "Action": [
+        "kms:CreateGrant",
+        "kms:Decrypt",
+        "kms:DescribeKey",
+        "kms:Encrypt",
+        "kms:GenerateDataKey*",
+        "kms:ReEncrypt*"
+      ],
+      "Resource": "*",
+      "Condition": {"StringEquals": {"kms:ViaService": "dynamodb.${region}.amazonaws.com"}}
+    },
+    {
+      "Sid": "FunctionsReadEvidenceObjects",
+      "Effect": "Allow",
+      "Principal": {"AWS": ${jsonencode(runtime_roles)}},
+      "Action": ["kms:Decrypt", "kms:GenerateDataKey"],
+      "Resource": "*",
+      "Condition": {
+        "StringEquals": {
+          "kms:ViaService": "s3.${region}.amazonaws.com",
+          "kms:EncryptionContext:aws:s3:arn": "${evidence_bucket_arn}"
+        }
+      }
+    },
+    {
+      "Sid": "FunctionsWriteTheirEncryptedLogs",
+      "Effect": "Allow",
+      "Principal": {"AWS": ${jsonencode(runtime_roles)}},
+      "Action": [
+        "kms:Decrypt",
+        "kms:Describe*",
+        "kms:Encrypt",
+        "kms:GenerateDataKey*",
+        "kms:ReEncrypt*"
+      ],
+      "Resource": "*",
+      "Condition": {
+        "StringEquals": {"kms:ViaService": "logs.${region}.amazonaws.com"},
+        "ArnEquals": {"kms:EncryptionContext:aws:logs:arn": ${jsonencode(log_group_arns)}}
+      }
+    },
+    {
+      "Sid": "RegistrationReceivesFromTheMainQueue",
+      "Effect": "Allow",
+      "Principal": {"AWS": "${registration_role}"},
+      "Action": "kms:Decrypt",
+      "Resource": "*",
+      "Condition": {"StringEquals": {"kms:ViaService": "sqs.${region}.amazonaws.com"}}
+    },
+    {
+      "Sid": "OperatorReadsAndRedrivesDeadLetters",
+      "Effect": "Allow",
+      "Principal": {"AWS": "${operator}"},
+      "Action": ["kms:Decrypt", "kms:GenerateDataKey"],
+      "Resource": "*",
+      "Condition": {"StringEquals": {"kms:ViaService": "sqs.${region}.amazonaws.com"}}
+    },
+    {
+      "Sid": "EventBridgeSendsToTheQueues",
+      "Effect": "Allow",
+      "Principal": {"Service": "events.amazonaws.com"},
+      "Action": ["kms:Decrypt", "kms:GenerateDataKey"],
+      "Resource": "*",
+      "Condition": {"StringEquals": {"aws:SourceAccount": "${account_id}"}}
+    },
+    {
+      "Sid": "BedrockWritesInvocationLogs",
+      "Effect": "Allow",
+      "Principal": {"Service": "bedrock.amazonaws.com"},
+      "Action": "kms:GenerateDataKey",
+      "Resource": "*",
+      "Condition": {
+        "StringEquals": {"aws:SourceAccount": "${account_id}"},
+        "ArnLike": {"aws:SourceArn": "arn:aws:bedrock:${region}:${account_id}:*"}
+      }
+    },
+    {
+      "Sid": "LogsEncryptsTheFunctionLogs",
+      "Effect": "Allow",
+      "Principal": {"Service": "logs.${region}.amazonaws.com"},
+      "Action": [
+        "kms:Decrypt",
+        "kms:Describe*",
+        "kms:Encrypt",
+        "kms:GenerateDataKey*",
+        "kms:ReEncrypt*"
+      ],
+      "Resource": "*",
+      "Condition": {"ArnEquals": {"kms:EncryptionContext:aws:logs:arn": ${jsonencode(log_group_arns)}}}
+    }
+  ]
+}

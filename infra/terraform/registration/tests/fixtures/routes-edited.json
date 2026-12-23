@@ -1,0 +1,52 @@
+{
+  "schema": "registration-routes/v1",
+  "buckets": [
+    {
+      "name": "example-evidence-bucket",
+      "owner_account": "111122223333"
+    },
+    {
+      "name": "example-cur-bucket",
+      "owner_account": "111122223333"
+    }
+  ],
+  "routes": [
+    {
+      "route_id": "bedrock-invocation-logs",
+      "bucket": "example-evidence-bucket",
+      "key_prefix": "bedrock/",
+      "source_profile": "bedrock-model-invocation-log/1.0",
+      "layout": "bedrock-invocation-logs",
+      "scope": {
+        "kind": "usage_account",
+        "allowed_accounts": [
+          "111122223333"
+        ]
+      }
+    },
+    {
+      "route_id": "cur-bedrock",
+      "bucket": "example-cur-bucket",
+      "key_prefix": "cur/ai-cost-export/",
+      "source_profile": "aws-cur2-bedrock/2026-11",
+      "layout": "cur2-create-new",
+      "export_name": "ai-cost-export",
+      "scope": {
+        "kind": "payer_account",
+        "account": "444455556666"
+      }
+    },
+    {
+      "route_id": "gateway-payloads",
+      "bucket": "example-evidence-bucket",
+      "key_prefix": "gateway/",
+      "source_profile": "litellm-standard-logging-payload/1.111.1",
+      "layout": "unbatched",
+      "scope": {
+        "kind": "gateway_namespace",
+        "namespace": "gateway-production"
+      }
+    }
+  ]
+}
+

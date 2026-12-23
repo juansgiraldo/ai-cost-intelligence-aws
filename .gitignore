@@ -221,3 +221,9 @@ __marimo__/
 
 # Generated local reports
 /output/
+
+# Terraform working files and state
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfplan

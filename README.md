@@ -236,6 +236,8 @@ The financial calculations live in a shared Python core. The local runner assemb
 | [`ingestion/`](src/ai_cost_intelligence/ingestion/) | Raw object registration logic, run offline against in-memory storage. |
 | [`storage/`](src/ai_cost_intelligence/storage/) | Adapters that read S3 and keep the registration registry in DynamoDB, tested offline and never run against AWS. |
 | [`entrypoints/`](src/ai_cost_intelligence/entrypoints/) | The Lambda function that registers each batch of queued S3 notifications through those adapters, answering with a partial batch response, and the functions an operator invokes to repair a registration or complete its digest; tested offline, never deployed. |
+| [`infra/terraform/registration/`](infra/terraform/registration/) | The Terraform for registration: raw buckets, registry table, EventBridge rule, queues and dead-letter queues, the three functions, their roles and the key; validated offline with a mocked provider, never applied. |
+| [`scripts/build_lambda_package.py`](scripts/build_lambda_package.py) | Builds the functions' reproducible deployment package. |
 | [`application/`](src/ai_cost_intelligence/application/) | Scenario loading and workflow orchestration. |
 | [`reporting/`](src/ai_cost_intelligence/reporting/) | JSON, Markdown and run-manifest generation, and reading a published run back. |
 | [`analyst/`](src/ai_cost_intelligence/analyst/) | The analyst: read-only tools, facts and evidence, typed answers and their checks, limits; `agent/` holds the LangGraph conversation and sessions, and `providers/` the Bedrock adapter. |
@@ -290,7 +292,7 @@ For the test strategy, scenario coverage and known gaps, see the [testing guide]
 - **Scope.** One AWS Bedrock billing scope and one currency per scenario, text-token usage at account and billing-period grain. Each run processes one scenario directory and keeps no state; only the analyst stores anything, and only in an opt-in local session database.
 - **Evidence.** The example data is synthetic, and most input profiles are synthetic. Three delivered formats are also read: Bedrock invocation logs, checked against AWS examples; CUR 2.0 exports, which follow AWS's documentation of the delivery and its manifest; and LiteLLM 1.111.1 proxy logging payloads, checked against payloads LiteLLM wrote locally against a Bedrock stand-in. None has been checked against a real account's export or live gateway traffic.
 - **Analyst.** No live model has been run. The Bedrock adapter has been tested only with stubbed responses. Structured claims are checked; free-form explanations are not semantically verified.
-- **AWS.** No AWS infrastructure is deployed, provisioned or exercised, and no live provider traffic is collected. The AWS platform below is a design.
+- **AWS.** No AWS infrastructure is deployed, provisioned or exercised, and no live provider traffic is collected. The Terraform for raw object registration is written and checked offline but has never been applied; the rest of the AWS platform below is a design.
 - **Readiness.** Passing the synthetic scenarios does not establish compatibility with real exports or production readiness.
 
 | Available Now | Planned AWS Integration and Extensions |
@@ -317,7 +319,8 @@ Additional providers, currency conversion and dashboards are future extensions. 
 | [Testing](docs/testing.md) | Understand verification, scenario coverage and its limits. |
 | [Expected Answers](tests/expected/README.md) | Trace reported figures to independent worked calculations. |
 | [Architecture](docs/architecture.md) | See how the local workflow works and how it maps to the intended AWS design. |
-| [Raw Object Registration](docs/raw-object-registration.md) | Review how evidence files delivered to S3 are to be registered. The logic, its S3 and DynamoDB adapters and the Lambda function that runs them are implemented and tested offline; no infrastructure exists, and none of it has been run on AWS. |
+| [Raw Object Registration](docs/raw-object-registration.md) | Review how evidence files delivered to S3 are to be registered. The logic, its S3 and DynamoDB adapters and the Lambda functions that run them are implemented and tested offline; none of it has been run on AWS. |
+| [Registration Infrastructure](docs/registration-infrastructure.md) | Review the Terraform and deployment package for registration: resources, permissions, encryption, proposed settings and their offline checks. Nothing has been applied or deployed. |
 | [Implementation Status](docs/implementation-status.md) | Check what is implemented and tested, what is planned, and which formats are synthetic. |
 | [Changelog](CHANGELOG.md) | Read the release notes. |
 
