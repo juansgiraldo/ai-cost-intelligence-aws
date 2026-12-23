@@ -24,6 +24,12 @@ from ai_cost_intelligence.ingestion.memory import (
     MemoryRegistry,
     StoredObject,
 )
+from ai_cost_intelligence.ingestion.operations import (
+    COMPLETE_DIGEST,
+    REPAIR,
+    OperationResult,
+    handle_request,
+)
 from ai_cost_intelligence.ingestion.protocols import ObjectLocation
 from ai_cost_intelligence.ingestion.registration import Services, Settings, register
 from ai_cost_intelligence.ingestion.repair import complete_digest
@@ -327,3 +333,174 @@ def test_the_commands_print_the_key_and_event_and_check_a_get_item_answer(
         )
         == 2
     )
+
+
+# What O1 and O2 expect from the operator functions, through the real request handling
+
+
+def _request(sandbox: Sandbox, operation: str, request: dict[str, str]) -> OperationResult:
+    logged: list[Any] = []
+    return handle_request(
+        request, operation, sandbox.services, start_margin_seconds=76, log=logged.append
+    )
+
+
+def test_o2_a_repair_of_a_missing_version_applies_nothing_so_its_id_stays_unused(
+    tmp_path: Path,
+) -> None:
+    plan = _plan(tmp_path)
+    sandbox = Sandbox(plan, tmp_path)
+    # The awkward-key object's version id, which S3 issued, but never for the small object's key.
+    version = sandbox.versions["evidence-awkward-key"]
+    before = sandbox.notify("missing-version", version)
+    entry = validation.plan_entry(plan, "missing-version")
+    assert _differences(validation.check_item(entry, version, before)) == []
+    object_id = before["object_id"]
+    first = {"object_id": object_id, "operation_id": "sandbox-validation-repair-1"}
+
+    answer = _request(sandbox, REPAIR, {**first, "reason": "sandbox validation: first reason"})
+    assert (answer.outcome, answer.reason) == ("read_failed_again", "version_not_found")
+    assert sandbox.registry.get(object_id) == before, "a repair that did not apply writes nothing"
+
+    # No operation applied under the id, so the same id with another reason runs again.
+    again = _request(sandbox, REPAIR, {**first, "reason": "sandbox validation: another reason"})
+    assert (again.outcome, again.reason) == ("read_failed_again", "version_not_found")
+    after = sandbox.registry.get(object_id)
+    assert after == before and after is not None and after["repairs"] == {}
+
+    assert _request(sandbox, REPAIR, first).outcome == "invalid_request"
+    assert sandbox.registry.get(object_id) == before
+
+
+def test_o1_an_id_applied_by_digest_completion_is_refused_to_a_repair(tmp_path: Path) -> None:
+    plan = _plan(tmp_path)
+    sandbox = Sandbox(plan, tmp_path)
+    version = sandbox.versions["evidence-large"]
+    object_id = sandbox.notify("evidence-large", version)["object_id"]
+    request = {"object_id": object_id, "operation_id": "sandbox-validation-complete-1"}
+
+    assert _request(sandbox, COMPLETE_DIGEST, request).outcome == "completed"
+    completed = sandbox.registry.get(object_id)
+    assert completed is not None
+    entry = validation.plan_entry(plan, "evidence-large")
+    assert (
+        _differences(validation.check_item(entry, version, completed, after_completion=True)) == []
+    )
+    assert list(completed["repairs"]) == ["sandbox-validation-complete-1"]
+    assert _request(sandbox, COMPLETE_DIGEST, request).outcome == "already_applied"
+
+    collision = _request(sandbox, REPAIR, {**request, "reason": "sandbox validation: reused id"})
+    assert (collision.outcome, collision.reason) == ("refused", "operation_id_conflict")
+    assert sandbox.registry.get(object_id) == completed
+
+
+# The budget stop action, resolved for the run's actual roles
+
+
+ROLES = {
+    "administrator": f"arn:aws:iam::{ACCOUNT}:role/sandbox/admins/registration-administrator",
+    "deployer": f"arn:aws:iam::{ACCOUNT}:role/sandbox/registration-deployer",
+    "operator": f"arn:aws:iam::{ACCOUNT}:role/people/registration-operator-person",
+    "validation_writer": f"arn:aws:iam::{ACCOUNT}:role/registration-validation-writer",
+    "execution_role": f"arn:aws:iam::{ACCOUNT}:role/service-role/registration-budget-action",
+}
+
+
+def _action(**changes: str) -> dict[str, Any]:
+    template = json.loads(validation.BUDGET_ACTION.read_text())
+    values = {**ROLES, **changes}
+    action: dict[str, Any] = validation.budget_action(
+        template, account=ACCOUNT, notification_address="alerts@example.com", **values
+    )
+    return action
+
+
+def test_the_stop_action_names_the_working_roles_by_name_whatever_their_paths() -> None:
+    action = _action()
+    assert action["Definition"] == {
+        "IamActionDefinition": {
+            "PolicyArn": f"arn:aws:iam::{ACCOUNT}:policy/registration-sandbox-validation-stop",
+            "Roles": [
+                "registration-deployer",
+                "registration-operator-person",
+                "registration-validation-writer",
+            ],
+        }
+    }
+    assert action["AccountId"] == ACCOUNT
+    assert action["ExecutionRoleArn"] == ROLES["execution_role"]
+    assert action["Subscribers"] == [{"SubscriptionType": "EMAIL", "Address": "alerts@example.com"}]
+    assert action["ActionType"] == "APPLY_IAM_POLICY"
+    assert "registration-administrator" not in json.dumps(action)
+
+
+@pytest.mark.parametrize("working", ["deployer", "operator", "validation_writer"])
+@pytest.mark.parametrize(
+    "administrator",
+    [ROLES["administrator"], f"arn:aws:iam::{ACCOUNT}:role/elsewhere/registration-administrator"],
+    ids=["same-arn", "same-name-other-path"],
+)
+def test_an_administrator_that_is_also_a_working_role_is_refused(
+    working: str, administrator: str
+) -> None:
+    """The same ARN, or the same role name under another path, which IAM treats as the
+    same role: either way the stop action, which names roles, would deny the cleanup."""
+    with pytest.raises(
+        validation.ValidationError, match="administrator and the .* must be different"
+    ):
+        _action(administrator=administrator, **{working: ROLES["administrator"]})
+
+
+@pytest.mark.parametrize(
+    ("role", "arn", "problem"),
+    [
+        (
+            "deployer",
+            f"arn:aws:iam::{ACCOUNT}:user/registration-deployer",
+            "not the ARN of an IAM role",
+        ),
+        (
+            "operator",
+            "arn:aws:iam::444455556666:role/registration-operator-person",
+            "not a role in the sandbox account",
+        ),
+        (
+            "validation_writer",
+            f"arn:aws:iam::{ACCOUNT}:role/bad name",
+            "not the ARN of an IAM role",
+        ),
+        ("execution_role", ROLES["deployer"], "must be different"),
+    ],
+)
+def test_roles_the_stop_action_cannot_safely_name_are_refused(
+    role: str, arn: str, problem: str
+) -> None:
+    with pytest.raises(validation.ValidationError, match=problem):
+        _action(**{role: arn})
+
+
+def test_the_budget_action_command_refuses_an_overlapping_administrator(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    arguments = [
+        "budget-action",
+        "--account",
+        ACCOUNT,
+        "--deployer-role-arn",
+        ROLES["deployer"],
+        "--operator-role-arn",
+        ROLES["operator"],
+        "--validation-writer-role-arn",
+        ROLES["validation_writer"],
+        "--execution-role-arn",
+        ROLES["execution_role"],
+        "--notification-address",
+        "alerts@example.com",
+    ]
+    assert validation.main([*arguments, "--administrator-role-arn", ROLES["administrator"]]) == 0
+    assert (
+        json.loads(capsys.readouterr().out)["Definition"]["IamActionDefinition"]["Roles"][0]
+        == "registration-deployer"
+    )
+    assert validation.main([*arguments, "--administrator-role-arn", ROLES["deployer"]]) == 2
+    assert "must be different roles" in capsys.readouterr().err

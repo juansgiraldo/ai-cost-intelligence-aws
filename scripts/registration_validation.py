@@ -17,6 +17,12 @@ Commands:
   version and its bucket's owner, so a registration made from it records the event's time,
   size, ETag, sequencer, requester and reason as `not_in_event`.
 
+- `budget-action` renders the AWS Budgets stop action from `infra/sandbox-validation/
+  budget-action.json` for the run's actual roles. It checks that each role ARN is a role in
+  the sandbox account, with or without an IAM path, resolves each to the role name the action
+  takes, and refuses the action unless the administrator, deployer, operator and validation
+  writer are four different roles, so the action can never name the role that cleans up.
+
 `key` and `event` name the version either by a plan's object (`--plan`, `--name`) or
 directly (`--bucket`, `--object-key`, and for `event` also `--account` and `--region`), so
 they serve outside a validation too, as docs/registration-operations.md describes.
@@ -29,6 +35,7 @@ import base64
 import gzip
 import hashlib
 import json
+import re
 import sys
 from collections.abc import Mapping, Sequence
 from dataclasses import fields
@@ -62,6 +69,15 @@ PLAN_SCHEMA = "registration-sandbox-plan/v1"
 PREFIX = "sandbox-validation"
 UPLOAD_CHECKSUM = "SHA256"
 RECONSTRUCTED_EVENT_VERSION = "1.0"
+BUDGET_ACTION = (
+    Path(__file__).resolve().parents[1] / "infra" / "sandbox-validation" / "budget-action.json"
+)
+ROLE_ARN = re.compile(
+    r"arn:aws:iam::(?P<account>[0-9]{12}):role/(?:[!-~]*/)?(?P<name>[A-Za-z0-9_+=,.@-]{1,64})"
+)
+"""A role ARN, with or without an IAM path. The name follows the last `/`, and IAM keeps role
+names unique in an account whatever their paths, so two roles are the same role when their
+names are equal. Terraform resolves its role inputs with the same pattern."""
 
 DIGEST_LIMIT = next(f.default for f in fields(Settings) if f.name == "max_digest_bytes")
 """Registration hashes an object at most this large; a larger one is deferred."""
@@ -374,6 +390,63 @@ def reconstructed_event(
     }
 
 
+def role_name(arn: str, account: str) -> str:
+    """The name of a role in `account`, from its ARN."""
+    match = ROLE_ARN.fullmatch(arn)
+    if match is None:
+        raise ValidationError(f"{arn!r} is not the ARN of an IAM role")
+    if match["account"] != account:
+        raise ValidationError(f"{arn!r} is not a role in the sandbox account")
+    return match["name"]
+
+
+def budget_action(
+    template: Mapping[str, Any],
+    *,
+    account: str,
+    administrator: str,
+    deployer: str,
+    operator: str,
+    validation_writer: str,
+    execution_role: str,
+    notification_address: str,
+) -> dict[str, Any]:
+    """The stop action for the run's roles. It applies the stop policy to the deployer, the
+    operator and the validation writer, by name, and is refused unless those three, the
+    administrator who cleans up, and the action's own execution role are all different."""
+    if not re.fullmatch(r"[0-9]{12}", account):
+        raise ValidationError("--account must be a 12-digit AWS account id")
+    names = {
+        "administrator": role_name(administrator, account),
+        "deployer": role_name(deployer, account),
+        "operator": role_name(operator, account),
+        "validation writer": role_name(validation_writer, account),
+        "budget action execution role": role_name(execution_role, account),
+    }
+    for role, name in names.items():
+        others = [other for other, same in names.items() if same == name and other != role]
+        if others:
+            raise ValidationError(f"the {role} and the {others[0]} must be different roles")
+    working = [names["deployer"], names["operator"], names["validation writer"]]
+    replacements = {
+        "<sandbox-account-id>": account,
+        "<deployer-role-name>": names["deployer"],
+        "<operator-role-name>": names["operator"],
+        "<validation-writer-role-name>": names["validation writer"],
+        "<notification-address>": notification_address,
+    }
+    text = json.dumps(template)
+    for placeholder, value in replacements.items():
+        text = text.replace(placeholder, json.dumps(value)[1:-1])
+    action: dict[str, Any] = json.loads(text)
+    action["ExecutionRoleArn"] = execution_role
+    roles = action["Definition"]["IamActionDefinition"]["Roles"]
+    assert roles == working and names["administrator"] not in roles
+    if "<" in json.dumps(action):
+        raise ValidationError("the budget action template holds a placeholder not filled here")
+    return action
+
+
 def check_item(
     entry: Mapping[str, Any],
     version_id: str,
@@ -466,6 +539,14 @@ def main(argv: Sequence[str] | None = None) -> int:
             command.add_argument("--region", help="the bucket's Region, unless --plan gives it")
         command.add_argument("--version-id", required=True)
 
+    stop = commands.add_parser("budget-action", help="render the budget stop action")
+    stop.add_argument("--account", required=True)
+    for role in ("administrator", "deployer", "operator", "validation-writer"):
+        stop.add_argument(f"--{role}-role-arn", required=True)
+    stop.add_argument("--execution-role-arn", required=True, help="the role AWS Budgets acts as")
+    stop.add_argument("--notification-address", required=True)
+    stop.add_argument("--template", type=Path, default=BUDGET_ACTION)
+
     check = commands.add_parser("check", help="compare a registry item with the plan")
     check.add_argument("--plan", type=Path, required=True)
     check.add_argument("--name", required=True)
@@ -490,6 +571,19 @@ def main(argv: Sequence[str] | None = None) -> int:
             )
             for entry in plan["objects"]:
                 print(f"{entry['name']}\t{entry['bucket']}\t{entry['key']}")
+            return 0
+        if args.command == "budget-action":
+            action = budget_action(
+                _load_json(args.template),
+                account=args.account,
+                administrator=args.administrator_role_arn,
+                deployer=args.deployer_role_arn,
+                operator=args.operator_role_arn,
+                validation_writer=args.validation_writer_role_arn,
+                execution_role=args.execution_role_arn,
+                notification_address=args.notification_address,
+            )
+            print(json.dumps(action, indent=2))
             return 0
         if args.command in ("key", "event"):
             location = _location(args)
