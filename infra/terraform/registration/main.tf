@@ -62,6 +62,15 @@ locals {
   }
   role_arns = { for role, name in local.role_names : role => "arn:${local.partition}:iam::${var.account_id}:role/${name}" }
 
+  function_arns = { for key, name in local.function_names : key => "arn:${local.partition}:lambda:${var.region}:${var.account_id}:function:${name}" }
+
+  # The role name is the last segment of a role ARN, after any path.
+  role_arn_pattern = "^arn:${local.partition}:iam::${var.account_id}:role/(?:[^/]+/)*([^/]+)$"
+  operator_role    = one(regexall(local.role_arn_pattern, var.operator_role_arn))
+  validation_writer_role = (
+    var.validation_writer_role_arn == null ? null : one(regexall(local.role_arn_pattern, var.validation_writer_role_arn))
+  )
+
   # The six-fold rule Lambda documents for a queue its event source mapping consumes.
   minimum_visibility_timeout = 6 * var.registration_timeout_seconds + var.maximum_batching_window_seconds
 }
@@ -83,6 +92,21 @@ resource "terraform_data" "checked_inputs" {
     precondition {
       condition     = filesha256(var.routes_file) == local.package.routes_sha256
       error_message = "routes_file is not the route configuration the package was built with."
+    }
+    precondition {
+      condition     = local.operator_role != null
+      error_message = "operator_role_arn must be the ARN of a role in account_id."
+    }
+    precondition {
+      condition     = var.validation_writer_role_arn == null || local.validation_writer_role != null
+      error_message = "validation_writer_role_arn, when set, must be the ARN of a role in account_id."
+    }
+    precondition {
+      condition = var.validation_writer_role_arn == null || !contains(
+        [var.administrator_role_arn, var.deployer_role_arn, var.operator_role_arn],
+        coalesce(var.validation_writer_role_arn, "none"),
+      )
+      error_message = "validation_writer_role_arn must be a role of its own, not the administrator, deployer or operator role."
     }
     precondition {
       condition     = var.evidence_bucket_name != var.cur_bucket_name

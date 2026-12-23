@@ -106,6 +106,21 @@
       "Condition": {"StringEquals": {"kms:ViaService": "sqs.${region}.amazonaws.com"}}
     },
     {
+      "Sid": "OperatorReadsRegistrations",
+      "Effect": "Allow",
+      "Principal": {"AWS": "${operator}"},
+      "Action": [
+        "kms:CreateGrant",
+        "kms:Decrypt",
+        "kms:DescribeKey",
+        "kms:Encrypt",
+        "kms:GenerateDataKey*",
+        "kms:ReEncrypt*"
+      ],
+      "Resource": "*",
+      "Condition": {"StringEquals": {"kms:ViaService": "dynamodb.${region}.amazonaws.com"}}
+    },
+    {
       "Sid": "EventBridgeSendsToTheQueues",
       "Effect": "Allow",
       "Principal": {"Service": "events.amazonaws.com"},

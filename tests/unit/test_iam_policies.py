@@ -308,6 +308,11 @@ def test_every_principal_that_uses_the_key_is_scoped() -> None:
             ["kms:Decrypt", "kms:GenerateDataKey"],
             {"StringEquals": {"kms:ViaService": f"sqs.{REGION}.amazonaws.com"}},
         ),
+        "OperatorReadsRegistrations": (
+            {"AWS": OPERATOR},
+            TABLE_USE,
+            {"StringEquals": {"kms:ViaService": f"dynamodb.{REGION}.amazonaws.com"}},
+        ),
         "EventBridgeSendsToTheQueues": (
             {"Service": "events.amazonaws.com"},
             ["kms:Decrypt", "kms:GenerateDataKey"],
@@ -334,6 +339,150 @@ def test_the_runtime_roles_reach_the_key_only_through_a_service() -> None:
         principals = _listed(statement["Principal"].get("AWS", []))
         if set(principals) & {REGISTRATION_ROLE, OPERATOR_ROLE}:
             assert "kms:ViaService" in statement["Condition"]["StringEquals"]
+
+
+# The operator, a person, and a sandbox validation's writer of synthetic objects
+
+
+CONSUMER_QUEUE = f"{QUEUE}-dlq"
+DELIVERY_QUEUE = f"arn:aws:sqs:{REGION}:{ACCOUNT}:ai-cost-registration-delivery-dlq"
+FUNCTIONS = f"arn:aws:lambda:{REGION}:{ACCOUNT}:function:ai-cost-registration"
+OPERATOR_ACCESS = {
+    "operator_function_arns": [f"{FUNCTIONS}-repair", f"{FUNCTIONS}-complete-digest"],
+    "consumer_queue_arn": CONSUMER_QUEUE,
+    "delivery_queue_arn": DELIVERY_QUEUE,
+    "main_queue_arn": QUEUE,
+    "table_arn": TABLE,
+}
+VALIDATION_WRITER = f"arn:aws:iam::{ACCOUNT}:role/registration-validation-writer"
+WRITER = {
+    "evidence_bucket_arn": EVIDENCE,
+    "cur_bucket_arn": CUR,
+    "key_arn": KEY_ARN,
+    "region": REGION,
+}
+WRITER_KEY_USE = {
+    "validation_writer": VALIDATION_WRITER,
+    "region": REGION,
+    "evidence_bucket_arn": EVIDENCE,
+}
+EVIDENCE_THROUGH_S3 = {
+    "StringEquals": {
+        "kms:ViaService": f"s3.{REGION}.amazonaws.com",
+        "kms:EncryptionContext:aws:s3:arn": EVIDENCE,
+    }
+}
+
+
+def test_the_operator_invokes_inspects_redrives_and_reads_and_nothing_else() -> None:
+    assert _grants(render("operator-access.json.tftpl", OPERATOR_ACCESS)) == {
+        "InvokeTheOperatorFunctions": (
+            ["lambda:InvokeFunction"],
+            [f"{FUNCTIONS}-repair", f"{FUNCTIONS}-complete-digest"],
+        ),
+        "InspectTheDeadLetterQueues": (
+            [
+                "sqs:ChangeMessageVisibility",
+                "sqs:DeleteMessage",
+                "sqs:GetQueueAttributes",
+                "sqs:ReceiveMessage",
+            ],
+            [CONSUMER_QUEUE, DELIVERY_QUEUE],
+        ),
+        "RedriveTheConsumerDeadLetterQueue": (
+            ["sqs:CancelMessageMoveTask", "sqs:ListMessageMoveTasks", "sqs:StartMessageMoveTask"],
+            [CONSUMER_QUEUE],
+        ),
+        "ReturnMessagesToTheMainQueue": (["sqs:GetQueueAttributes", "sqs:SendMessage"], [QUEUE]),
+        "ReadRegistrations": (["dynamodb:GetItem"], [TABLE]),
+    }
+
+
+def test_the_operator_cannot_register_change_a_registration_or_consume_notifications() -> None:
+    access = render("operator-access.json.tftpl", OPERATOR_ACCESS)
+    refused = [
+        ("lambda:InvokeFunction", f"{FUNCTIONS}-register"),
+        ("lambda:InvokeFunction", f"{FUNCTIONS}-repair:1"),
+        ("dynamodb:PutItem", TABLE),
+        ("dynamodb:UpdateItem", TABLE),
+        ("dynamodb:DeleteItem", TABLE),
+        ("sqs:ReceiveMessage", QUEUE),
+        ("sqs:DeleteMessage", QUEUE),
+        ("sqs:SendMessage", CONSUMER_QUEUE),
+        ("sqs:StartMessageMoveTask", DELIVERY_QUEUE),
+        ("sqs:PurgeQueue", CONSUMER_QUEUE),
+        ("sqs:SetQueueAttributes", QUEUE),
+        ("s3:GetObject", f"{EVIDENCE}/raw/object.json"),
+        ("s3:PutObject", f"{EVIDENCE}/raw/object.json"),
+        ("kms:Decrypt", KEY_ARN),
+    ]
+    for action, resource in refused:
+        assert not allows(access, action, resource, {}), (action, resource)
+
+
+def test_the_operator_reaches_the_key_only_through_sqs_and_dynamodb() -> None:
+    for statement in _key().values():
+        if OPERATOR in _listed(statement["Principal"].get("AWS", [])):
+            service = statement["Condition"]["StringEquals"]["kms:ViaService"]
+            assert service in {f"sqs.{REGION}.amazonaws.com", f"dynamodb.{REGION}.amazonaws.com"}
+
+
+def test_the_validation_writer_uploads_and_encrypts_evidence_and_nothing_else() -> None:
+    writer = statements(render("validation-writer.json.tftpl", WRITER))
+    assert writer == {
+        "WriteSyntheticObjects": {
+            "Sid": "WriteSyntheticObjects",
+            "Effect": "Allow",
+            "Action": "s3:PutObject",
+            "Resource": [f"{EVIDENCE}/*", f"{CUR}/*"],
+        },
+        "EncryptSyntheticEvidence": {
+            "Sid": "EncryptSyntheticEvidence",
+            "Effect": "Allow",
+            "Action": "kms:GenerateDataKey",
+            "Resource": KEY_ARN,
+            "Condition": EVIDENCE_THROUGH_S3,
+        },
+    }
+    assert render("key-validation-writer.json.tftpl", WRITER_KEY_USE) == {
+        "Sid": "ValidationWriterEncryptsEvidence",
+        "Effect": "Allow",
+        "Principal": {"AWS": VALIDATION_WRITER},
+        "Action": "kms:GenerateDataKey",
+        "Resource": "*",
+        "Condition": EVIDENCE_THROUGH_S3,
+    }
+
+
+def test_the_validation_writer_can_upload_a_synthetic_object_to_each_bucket_but_not_read_it() -> (
+    None
+):
+    """A single-part PutObject needs kms:GenerateDataKey for an SSE-KMS bucket, and S3 asks
+    for it with the bucket's ARN as encryption context when Bucket Keys are enabled."""
+    policy = render("validation-writer.json.tftpl", WRITER)
+    key_policy = render("key.json.tftpl", KEY)
+    key_policy["Statement"].append(render("key-validation-writer.json.tftpl", WRITER_KEY_USE))
+    through_s3 = {"kms:ViaService": f"s3.{REGION}.amazonaws.com"}
+    evidence = {**through_s3, "kms:EncryptionContext:aws:s3:arn": EVIDENCE}
+    for bucket in (EVIDENCE, CUR):
+        assert allows(policy, "s3:PutObject", f"{bucket}/sandbox-validation/object", {})
+    assert allows(policy, "kms:GenerateDataKey", KEY_ARN, evidence)
+    assert allows(key_policy, "kms:GenerateDataKey", "*", evidence, principal=VALIDATION_WRITER)
+    without_bucket_key = {
+        **through_s3,
+        "kms:EncryptionContext:aws:s3:arn": f"{EVIDENCE}/sandbox-validation/object",
+    }
+    refused = [
+        (policy, "s3:GetObject", f"{EVIDENCE}/sandbox-validation/object", {}, None),
+        (policy, "s3:DeleteObjectVersion", f"{EVIDENCE}/sandbox-validation/object", {}, None),
+        (policy, "s3:PutBucketPolicy", EVIDENCE, {}, None),
+        (policy, "kms:Decrypt", KEY_ARN, evidence, None),
+        (policy, "kms:GenerateDataKey", KEY_ARN, without_bucket_key, None),
+        (key_policy, "kms:Decrypt", "*", evidence, VALIDATION_WRITER),
+        (key_policy, "kms:GenerateDataKey", "*", without_bucket_key, VALIDATION_WRITER),
+    ]
+    for document, action, resource, context, principal in refused:
+        assert not allows(document, action, resource, context, principal=principal), action
 
 
 # What the S3 reader requests, and what AWS documents each request as needing

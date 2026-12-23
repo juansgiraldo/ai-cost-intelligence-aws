@@ -42,6 +42,16 @@ override_resource {
   values = { arn = "arn:aws:lambda:us-east-1:111122223333:function:ai-cost-registration-register" }
 }
 
+override_resource {
+  target = aws_iam_policy.operator_access
+  values = { arn = "arn:aws:iam::111122223333:policy/ai-cost-registration-operator-access" }
+}
+
+override_resource {
+  target = aws_iam_policy.validation_writer[0]
+  values = { arn = "arn:aws:iam::111122223333:policy/ai-cost-registration-validation-writer" }
+}
+
 variables {
   account_id             = "111122223333"
   region                 = "us-east-1"
@@ -391,6 +401,113 @@ run "alarms_tell_an_event_in_the_dead_letter_queue_from_one_eventbridge_failed_t
 }
 
 # Inputs the configuration refuses.
+
+run "the_operator_role_may_invoke_the_operator_functions_read_registrations_and_recover_dead_letters" {
+  command = apply
+
+  assert {
+    condition = (
+      aws_iam_role_policy_attachment.operator_access.role == "registration-operator-person"
+      && aws_iam_role_policy_attachment.operator_access.policy_arn == aws_iam_policy.operator_access.arn
+    )
+    error_message = "The operator access policy is attached to the operator role, named from its ARN."
+  }
+  assert {
+    condition = {
+      for statement in jsondecode(aws_iam_policy.operator_access.policy).Statement : statement.Sid => statement.Resource
+      } == {
+      InvokeTheOperatorFunctions = [
+        "arn:aws:lambda:us-east-1:111122223333:function:${aws_lambda_function.function["repair"].function_name}",
+        "arn:aws:lambda:us-east-1:111122223333:function:${aws_lambda_function.function["complete-digest"].function_name}",
+      ]
+      InspectTheDeadLetterQueues        = [aws_sqs_queue.queue["consumer"].arn, aws_sqs_queue.queue["delivery"].arn]
+      RedriveTheConsumerDeadLetterQueue = aws_sqs_queue.queue["consumer"].arn
+      ReturnMessagesToTheMainQueue      = aws_sqs_queue.queue["main"].arn
+      ReadRegistrations                 = "arn:aws:dynamodb:us-east-1:111122223333:table/${aws_dynamodb_table.registry.name}"
+    }
+    error_message = "The operator reaches exactly the two operator functions, both dead-letter queues, the main queue and the table."
+  }
+  assert {
+    condition = [
+      for statement in jsondecode(aws_kms_key.registration.policy).Statement : statement.Condition.StringEquals["kms:ViaService"]
+      if try(statement.Principal.AWS, null) == var.operator_role_arn
+    ] == ["sqs.us-east-1.amazonaws.com", "dynamodb.us-east-1.amazonaws.com"]
+    error_message = "The key lets the operator use it through SQS and DynamoDB only."
+  }
+  assert {
+    condition = (
+      length(aws_iam_policy.validation_writer) == 0
+      && length(aws_iam_role_policy_attachment.validation_writer) == 0
+      && !contains([for statement in jsondecode(aws_kms_key.registration.policy).Statement : statement.Sid], "ValidationWriterEncryptsEvidence")
+    )
+    error_message = "Without a validation writer, nothing but Bedrock and Data Exports may write to the buckets."
+  }
+  assert {
+    condition     = output.alarm_names["undeliverable-events"] == aws_cloudwatch_metric_alarm.undeliverable_events.alarm_name && output.rule_name == aws_cloudwatch_event_rule.object_created.name
+    error_message = "The outputs name the rule and every alarm the validation reads."
+  }
+}
+
+run "a_named_validation_writer_may_upload_both_buckets_and_encrypt_evidence_only" {
+  command = apply
+
+  variables {
+    validation_writer_role_arn = "arn:aws:iam::111122223333:role/sandbox/registration-validation-writer"
+  }
+
+  assert {
+    condition = (
+      aws_iam_role_policy_attachment.validation_writer[0].role == "registration-validation-writer"
+      && aws_iam_role_policy_attachment.validation_writer[0].policy_arn == aws_iam_policy.validation_writer[0].arn
+    )
+    error_message = "The writer policy is attached to the named role, whose name follows its path."
+  }
+  assert {
+    condition = {
+      for statement in jsondecode(aws_iam_policy.validation_writer[0].policy).Statement : statement.Sid => [statement.Action, statement.Resource]
+      } == {
+      WriteSyntheticObjects    = ["s3:PutObject", ["arn:aws:s3:::example-evidence-bucket/*", "arn:aws:s3:::example-cur-bucket/*"]]
+      EncryptSyntheticEvidence = ["kms:GenerateDataKey", aws_kms_key.registration.arn]
+    }
+    error_message = "The writer may put objects in the two raw buckets and encrypt with the registration key."
+  }
+  assert {
+    condition = [
+      for statement in jsondecode(aws_kms_key.registration.policy).Statement : [statement.Action, statement.Condition]
+      if try(statement.Principal.AWS, null) == var.validation_writer_role_arn
+      ] == [["kms:GenerateDataKey", {
+        StringEquals = {
+          "kms:ViaService"                   = "s3.us-east-1.amazonaws.com"
+          "kms:EncryptionContext:aws:s3:arn" = "arn:aws:s3:::example-evidence-bucket"
+        }
+    }]]
+    error_message = "The key lets the writer generate data keys only through S3 for the evidence bucket."
+  }
+}
+
+run "a_validation_writer_that_is_the_operator_is_refused" {
+  command = plan
+  variables {
+    validation_writer_role_arn = "arn:aws:iam::111122223333:role/registration-operator-person"
+  }
+  expect_failures = [terraform_data.checked_inputs]
+}
+
+run "a_validation_writer_that_is_not_a_role_is_refused" {
+  command = plan
+  variables {
+    validation_writer_role_arn = "arn:aws:iam::111122223333:user/registration-validation-writer"
+  }
+  expect_failures = [terraform_data.checked_inputs]
+}
+
+run "an_operator_role_in_another_account_is_refused" {
+  command = plan
+  variables {
+    operator_role_arn = "arn:aws:iam::444455556666:role/registration-operator-person"
+  }
+  expect_failures = [terraform_data.checked_inputs]
+}
 
 run "a_package_whose_digest_differs_from_its_manifest_is_refused" {
   command = plan

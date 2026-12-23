@@ -1,0 +1,23 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "WriteSyntheticObjects",
+      "Effect": "Allow",
+      "Action": "s3:PutObject",
+      "Resource": ["${evidence_bucket_arn}/*", "${cur_bucket_arn}/*"]
+    },
+    {
+      "Sid": "EncryptSyntheticEvidence",
+      "Effect": "Allow",
+      "Action": "kms:GenerateDataKey",
+      "Resource": "${key_arn}",
+      "Condition": {
+        "StringEquals": {
+          "kms:ViaService": "s3.${region}.amazonaws.com",
+          "kms:EncryptionContext:aws:s3:arn": "${evidence_bucket_arn}"
+        }
+      }
+    }
+  ]
+}
