@@ -65,8 +65,8 @@ locals {
   function_arns = { for key, name in local.function_names : key => "arn:${local.partition}:lambda:${var.region}:${var.account_id}:function:${name}" }
 
   # A role in account_id, with or without an IAM path: the path is any printable characters
-  # ending in "/", and the role name, which IAM keeps unique in an account whatever the path,
-  # is what follows it. Every role given as input is resolved to its name, the form IAM and
+  # ending in "/", and the role name, which IAM keeps unique in an account whatever the path
+  # and the case, is what follows it. Every role given as input is resolved to its name, the form IAM and
   # an AWS Budgets stop action name it by; an ARN that is not such a role resolves to null.
   role_arn_pattern = "^arn:${local.partition}:iam::${var.account_id}:role/(?:[!-~]*/)?([A-Za-z0-9_+=,.@-]{1,64})$"
   role_inputs = merge(
@@ -78,6 +78,7 @@ locals {
     var.validation_writer_role_arn == null ? {} : { validation_writer = var.validation_writer_role_arn },
   )
   role_input_names       = { for role, arn in local.role_inputs : role => try(regex(local.role_arn_pattern, arn)[0], null) }
+  role_input_keys        = [for name in values(local.role_input_names) : lower(name) if name != null]
   operator_role          = local.role_input_names.operator
   validation_writer_role = lookup(local.role_input_names, "validation_writer", null)
 
@@ -108,8 +109,9 @@ resource "terraform_data" "checked_inputs" {
       error_message = "administrator_role_arn, deployer_role_arn, operator_role_arn and validation_writer_role_arn, when set, must each be the ARN of a role in account_id."
     }
     precondition {
-      # Compared by name, since IAM keeps role names unique in an account whatever the path.
-      condition     = length(distinct(values(local.role_input_names))) == length(local.role_input_names)
+      # Compared by name, since IAM keeps role names unique in an account whatever the path,
+      # and without regard to case, since IAM does not tell two names apart by case alone.
+      condition     = length(distinct(local.role_input_keys)) == length(local.role_input_keys)
       error_message = "The administrator, deployer, operator and validation writer roles must all be different roles."
     }
     precondition {

@@ -549,6 +549,40 @@ run "the_same_role_name_under_another_path_is_the_same_role" {
   expect_failures = [terraform_data.checked_inputs]
 }
 
+run "the_same_role_name_in_another_case_is_the_same_role" {
+  command = plan
+  variables {
+    deployer_role_arn = "arn:aws:iam::111122223333:role/Registration-Administrator"
+  }
+  expect_failures = [terraform_data.checked_inputs]
+}
+
+run "the_same_role_name_in_another_case_and_path_is_the_same_role" {
+  command = plan
+  variables {
+    administrator_role_arn     = "arn:aws:iam::111122223333:role/ValidationAdmin"
+    validation_writer_role_arn = "arn:aws:iam::111122223333:role/team/validationadmin"
+  }
+  expect_failures = [terraform_data.checked_inputs]
+}
+
+run "role_names_keep_their_spelling" {
+  command = apply
+
+  variables {
+    operator_role_arn          = "arn:aws:iam::111122223333:role/People/Registration-Operator"
+    validation_writer_role_arn = "arn:aws:iam::111122223333:role/Sandbox-Validation-Writer"
+  }
+
+  assert {
+    condition = (
+      aws_iam_role_policy_attachment.operator_access.role == "Registration-Operator"
+      && aws_iam_role_policy_attachment.validation_writer[0].role == "Sandbox-Validation-Writer"
+    )
+    error_message = "Names are compared without case but used as spelled."
+  }
+}
+
 run "a_validation_writer_that_is_the_operator_is_refused" {
   command = plan
   variables {

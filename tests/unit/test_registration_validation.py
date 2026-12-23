@@ -437,14 +437,20 @@ def test_the_stop_action_names_the_working_roles_by_name_whatever_their_paths() 
 @pytest.mark.parametrize("working", ["deployer", "operator", "validation_writer"])
 @pytest.mark.parametrize(
     "administrator",
-    [ROLES["administrator"], f"arn:aws:iam::{ACCOUNT}:role/elsewhere/registration-administrator"],
-    ids=["same-arn", "same-name-other-path"],
+    [
+        ROLES["administrator"],
+        f"arn:aws:iam::{ACCOUNT}:role/elsewhere/registration-administrator",
+        f"arn:aws:iam::{ACCOUNT}:role/sandbox/admins/Registration-Administrator",
+        f"arn:aws:iam::{ACCOUNT}:role/team/REGISTRATION-ADMINISTRATOR",
+    ],
+    ids=["same-arn", "same-name-other-path", "other-case", "other-case-other-path"],
 )
 def test_an_administrator_that_is_also_a_working_role_is_refused(
     working: str, administrator: str
 ) -> None:
-    """The same ARN, or the same role name under another path, which IAM treats as the
-    same role: either way the stop action, which names roles, would deny the cleanup."""
+    """The same ARN, or the same role name under another path or in another case, which IAM
+    treats as the same role: either way the stop action, which names roles, would deny the
+    cleanup."""
     with pytest.raises(
         validation.ValidationError, match="administrator and the .* must be different"
     ):
@@ -504,3 +510,51 @@ def test_the_budget_action_command_refuses_an_overlapping_administrator(
     )
     assert validation.main([*arguments, "--administrator-role-arn", ROLES["deployer"]]) == 2
     assert "must be different roles" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    ("administrator", "deployer"),
+    [
+        (
+            f"arn:aws:iam::{ACCOUNT}:role/ValidationAdmin",
+            f"arn:aws:iam::{ACCOUNT}:role/team/validationadmin",
+        ),
+        (
+            f"arn:aws:iam::{ACCOUNT}:role/ValidationAdmin",
+            f"arn:aws:iam::{ACCOUNT}:role/VALIDATIONADMIN",
+        ),
+    ],
+    ids=["case-and-path", "case-only"],
+)
+def test_role_names_that_differ_only_in_case_are_one_role(
+    administrator: str, deployer: str
+) -> None:
+    with pytest.raises(
+        validation.ValidationError, match="the administrator and the deployer must be different"
+    ):
+        _action(administrator=administrator, deployer=deployer)
+
+
+@pytest.mark.parametrize("working", ["deployer", "operator", "validation_writer", "administrator"])
+@pytest.mark.parametrize("path", ["", "service-role/"])
+def test_an_execution_role_that_is_another_role_in_another_case_is_refused(
+    working: str, path: str
+) -> None:
+    name = ROLES[working].rsplit("/", 1)[1].upper()
+    with pytest.raises(
+        validation.ValidationError,
+        match="execution role .*must be different|must be different .*execution role",
+    ):
+        _action(execution_role=f"arn:aws:iam::{ACCOUNT}:role/{path}{name}")
+
+
+def test_role_names_are_compared_without_case_but_kept_as_spelled() -> None:
+    action = _action(
+        operator=f"arn:aws:iam::{ACCOUNT}:role/People/Registration-Operator",
+        validation_writer=f"arn:aws:iam::{ACCOUNT}:role/Sandbox-Validation-Writer",
+    )
+    assert action["Definition"]["IamActionDefinition"]["Roles"] == [
+        "registration-deployer",
+        "Registration-Operator",
+        "Sandbox-Validation-Writer",
+    ]

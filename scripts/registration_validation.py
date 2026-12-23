@@ -423,8 +423,12 @@ def budget_action(
         "validation writer": role_name(validation_writer, account),
         "budget action execution role": role_name(execution_role, account),
     }
+    # IAM keeps a role name unique in the account whatever its path and its case, so names
+    # are compared case-folded; the action keeps each name as spelled.
     for role, name in names.items():
-        others = [other for other, same in names.items() if same == name and other != role]
+        others = [
+            other for other, same in names.items() if same.lower() == name.lower() and other != role
+        ]
         if others:
             raise ValidationError(f"the {role} and the {others[0]} must be different roles")
     working = [names["deployer"], names["operator"], names["validation writer"]]
