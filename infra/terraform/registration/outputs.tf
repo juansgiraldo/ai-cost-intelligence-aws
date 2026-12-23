@@ -24,3 +24,21 @@ output "package_sha256" {
   description = "The SHA-256 of the deployed package, as its manifest records it."
   value       = local.package.package_sha256
 }
+
+output "rule_name" {
+  description = "The EventBridge rule, the dimension of its InvocationsFailedToBeSentToDlq metric."
+  value       = aws_cloudwatch_event_rule.object_created.name
+}
+
+output "alarm_names" {
+  description = "Every alarm, by what it watches."
+  value = merge(
+    { for key, alarm in aws_cloudwatch_metric_alarm.queue : key => alarm.alarm_name },
+    { undeliverable-events = aws_cloudwatch_metric_alarm.undeliverable_events.alarm_name },
+  )
+}
+
+output "operator_access_policy_arn" {
+  description = "The policy attached to operator_role_arn."
+  value       = aws_iam_policy.operator_access.arn
+}

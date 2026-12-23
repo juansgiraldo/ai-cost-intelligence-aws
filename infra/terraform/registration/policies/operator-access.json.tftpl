@@ -1,0 +1,44 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "InvokeTheOperatorFunctions",
+      "Effect": "Allow",
+      "Action": "lambda:InvokeFunction",
+      "Resource": ${jsonencode(operator_function_arns)}
+    },
+    {
+      "Sid": "InspectTheDeadLetterQueues",
+      "Effect": "Allow",
+      "Action": [
+        "sqs:ChangeMessageVisibility",
+        "sqs:DeleteMessage",
+        "sqs:GetQueueAttributes",
+        "sqs:ReceiveMessage"
+      ],
+      "Resource": ["${consumer_queue_arn}", "${delivery_queue_arn}"]
+    },
+    {
+      "Sid": "RedriveTheConsumerDeadLetterQueue",
+      "Effect": "Allow",
+      "Action": [
+        "sqs:CancelMessageMoveTask",
+        "sqs:ListMessageMoveTasks",
+        "sqs:StartMessageMoveTask"
+      ],
+      "Resource": "${consumer_queue_arn}"
+    },
+    {
+      "Sid": "ReturnMessagesToTheMainQueue",
+      "Effect": "Allow",
+      "Action": ["sqs:GetQueueAttributes", "sqs:SendMessage"],
+      "Resource": "${main_queue_arn}"
+    },
+    {
+      "Sid": "ReadRegistrations",
+      "Effect": "Allow",
+      "Action": "dynamodb:GetItem",
+      "Resource": "${table_arn}"
+    }
+  ]
+}

@@ -1,0 +1,13 @@
+{
+  "Sid": "ValidationWriterEncryptsEvidence",
+  "Effect": "Allow",
+  "Principal": {"AWS": "${validation_writer}"},
+  "Action": "kms:GenerateDataKey",
+  "Resource": "*",
+  "Condition": {
+    "StringEquals": {
+      "kms:ViaService": "s3.${region}.amazonaws.com",
+      "kms:EncryptionContext:aws:s3:arn": "${evidence_bucket_arn}"
+    }
+  }
+}

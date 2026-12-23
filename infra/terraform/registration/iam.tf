@@ -39,3 +39,50 @@ resource "aws_iam_role_policy" "operator" {
     completion_log_group_arn = local.log_group_arns["complete-digest"]
   })
 }
+
+# What the operator, a person, may do: invoke the two operator functions, read a registration,
+# and inspect and recover both dead-letter queues. Neither bucket and no registry write is in
+# it. The role itself is managed elsewhere; this configuration only attaches the policy.
+
+resource "aws_iam_policy" "operator_access" {
+  name        = "${var.name_prefix}-operator-access"
+  description = "Invoke the registration operator functions, read registrations and recover dead letters"
+  policy = templatefile("${path.module}/policies/operator-access.json.tftpl", {
+    operator_function_arns = [local.function_arns["repair"], local.function_arns["complete-digest"]]
+    consumer_queue_arn     = local.queue_arns.consumer
+    delivery_queue_arn     = local.queue_arns.delivery
+    main_queue_arn         = local.queue_arns.main
+    table_arn              = local.table_arn
+  })
+}
+
+resource "aws_iam_role_policy_attachment" "operator_access" {
+  role       = local.operator_role
+  policy_arn = aws_iam_policy.operator_access.arn
+
+  depends_on = [terraform_data.checked_inputs]
+}
+
+# A sandbox validation's writer of synthetic objects, only when one is named.
+
+resource "aws_iam_policy" "validation_writer" {
+  count = var.validation_writer_role_arn == null ? 0 : 1
+
+  name        = "${var.name_prefix}-validation-writer"
+  description = "Sandbox validation only: upload synthetic objects to the raw buckets"
+  policy = templatefile("${path.module}/policies/validation-writer.json.tftpl", {
+    evidence_bucket_arn = local.bucket_arns.evidence
+    cur_bucket_arn      = local.bucket_arns.cur
+    key_arn             = aws_kms_key.registration.arn
+    region              = var.region
+  })
+}
+
+resource "aws_iam_role_policy_attachment" "validation_writer" {
+  count = var.validation_writer_role_arn == null ? 0 : 1
+
+  role       = local.validation_writer_role
+  policy_arn = aws_iam_policy.validation_writer[0].arn
+
+  depends_on = [terraform_data.checked_inputs]
+}

@@ -49,7 +49,7 @@ variable "bedrock_log_prefix" {
 }
 
 variable "administrator_role_arn" {
-  description = "The role that administers the key and is the only principal, with the deployer, allowed to change bucket versioning, policies and lifecycle or delete object versions."
+  description = "The role that administers the key and is the only principal, with the deployer, allowed to change bucket versioning, policies and lifecycle or delete object versions. Like every role input, it must be a role in account_id, with or without an IAM path, and different from the deployer, operator and validation writer roles."
   type        = string
 }
 
@@ -59,8 +59,14 @@ variable "deployer_role_arn" {
 }
 
 variable "operator_role_arn" {
-  description = "The role a person uses to read and redrive the dead-letter queues. The key policy lets it decrypt and re-encrypt their messages through SQS only."
+  description = "The role a person uses to invoke the repair and digest-completion functions, read registrations, and inspect and recover the dead-letter queues. This configuration attaches its operator access policy to the role, and the key policy lets it use the key through SQS and DynamoDB only."
   type        = string
+}
+
+variable "validation_writer_role_arn" {
+  description = "For a sandbox validation only: the role that uploads synthetic objects to both raw buckets. When set, a policy allowing s3:PutObject in the two buckets is attached to it, and the key lets it encrypt evidence-bucket objects through S3. Leave unset in every other deployment, where only Bedrock and Data Exports write."
+  type        = string
+  default     = null
 }
 
 # The package scripts/build_lambda_package.py builds, and the routes it packaged.

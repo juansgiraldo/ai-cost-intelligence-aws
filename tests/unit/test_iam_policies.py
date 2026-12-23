@@ -308,6 +308,11 @@ def test_every_principal_that_uses_the_key_is_scoped() -> None:
             ["kms:Decrypt", "kms:GenerateDataKey"],
             {"StringEquals": {"kms:ViaService": f"sqs.{REGION}.amazonaws.com"}},
         ),
+        "OperatorReadsRegistrations": (
+            {"AWS": OPERATOR},
+            TABLE_USE,
+            {"StringEquals": {"kms:ViaService": f"dynamodb.{REGION}.amazonaws.com"}},
+        ),
         "EventBridgeSendsToTheQueues": (
             {"Service": "events.amazonaws.com"},
             ["kms:Decrypt", "kms:GenerateDataKey"],
@@ -334,6 +339,150 @@ def test_the_runtime_roles_reach_the_key_only_through_a_service() -> None:
         principals = _listed(statement["Principal"].get("AWS", []))
         if set(principals) & {REGISTRATION_ROLE, OPERATOR_ROLE}:
             assert "kms:ViaService" in statement["Condition"]["StringEquals"]
+
+
+# The operator, a person, and a sandbox validation's writer of synthetic objects
+
+
+CONSUMER_QUEUE = f"{QUEUE}-dlq"
+DELIVERY_QUEUE = f"arn:aws:sqs:{REGION}:{ACCOUNT}:ai-cost-registration-delivery-dlq"
+FUNCTIONS = f"arn:aws:lambda:{REGION}:{ACCOUNT}:function:ai-cost-registration"
+OPERATOR_ACCESS = {
+    "operator_function_arns": [f"{FUNCTIONS}-repair", f"{FUNCTIONS}-complete-digest"],
+    "consumer_queue_arn": CONSUMER_QUEUE,
+    "delivery_queue_arn": DELIVERY_QUEUE,
+    "main_queue_arn": QUEUE,
+    "table_arn": TABLE,
+}
+VALIDATION_WRITER = f"arn:aws:iam::{ACCOUNT}:role/registration-validation-writer"
+WRITER = {
+    "evidence_bucket_arn": EVIDENCE,
+    "cur_bucket_arn": CUR,
+    "key_arn": KEY_ARN,
+    "region": REGION,
+}
+WRITER_KEY_USE = {
+    "validation_writer": VALIDATION_WRITER,
+    "region": REGION,
+    "evidence_bucket_arn": EVIDENCE,
+}
+EVIDENCE_THROUGH_S3 = {
+    "StringEquals": {
+        "kms:ViaService": f"s3.{REGION}.amazonaws.com",
+        "kms:EncryptionContext:aws:s3:arn": EVIDENCE,
+    }
+}
+
+
+def test_the_operator_invokes_inspects_redrives_and_reads_and_nothing_else() -> None:
+    assert _grants(render("operator-access.json.tftpl", OPERATOR_ACCESS)) == {
+        "InvokeTheOperatorFunctions": (
+            ["lambda:InvokeFunction"],
+            [f"{FUNCTIONS}-repair", f"{FUNCTIONS}-complete-digest"],
+        ),
+        "InspectTheDeadLetterQueues": (
+            [
+                "sqs:ChangeMessageVisibility",
+                "sqs:DeleteMessage",
+                "sqs:GetQueueAttributes",
+                "sqs:ReceiveMessage",
+            ],
+            [CONSUMER_QUEUE, DELIVERY_QUEUE],
+        ),
+        "RedriveTheConsumerDeadLetterQueue": (
+            ["sqs:CancelMessageMoveTask", "sqs:ListMessageMoveTasks", "sqs:StartMessageMoveTask"],
+            [CONSUMER_QUEUE],
+        ),
+        "ReturnMessagesToTheMainQueue": (["sqs:GetQueueAttributes", "sqs:SendMessage"], [QUEUE]),
+        "ReadRegistrations": (["dynamodb:GetItem"], [TABLE]),
+    }
+
+
+def test_the_operator_cannot_register_change_a_registration_or_consume_notifications() -> None:
+    access = render("operator-access.json.tftpl", OPERATOR_ACCESS)
+    refused = [
+        ("lambda:InvokeFunction", f"{FUNCTIONS}-register"),
+        ("lambda:InvokeFunction", f"{FUNCTIONS}-repair:1"),
+        ("dynamodb:PutItem", TABLE),
+        ("dynamodb:UpdateItem", TABLE),
+        ("dynamodb:DeleteItem", TABLE),
+        ("sqs:ReceiveMessage", QUEUE),
+        ("sqs:DeleteMessage", QUEUE),
+        ("sqs:SendMessage", CONSUMER_QUEUE),
+        ("sqs:StartMessageMoveTask", DELIVERY_QUEUE),
+        ("sqs:PurgeQueue", CONSUMER_QUEUE),
+        ("sqs:SetQueueAttributes", QUEUE),
+        ("s3:GetObject", f"{EVIDENCE}/raw/object.json"),
+        ("s3:PutObject", f"{EVIDENCE}/raw/object.json"),
+        ("kms:Decrypt", KEY_ARN),
+    ]
+    for action, resource in refused:
+        assert not allows(access, action, resource, {}), (action, resource)
+
+
+def test_the_operator_reaches_the_key_only_through_sqs_and_dynamodb() -> None:
+    for statement in _key().values():
+        if OPERATOR in _listed(statement["Principal"].get("AWS", [])):
+            service = statement["Condition"]["StringEquals"]["kms:ViaService"]
+            assert service in {f"sqs.{REGION}.amazonaws.com", f"dynamodb.{REGION}.amazonaws.com"}
+
+
+def test_the_validation_writer_uploads_and_encrypts_evidence_and_nothing_else() -> None:
+    writer = statements(render("validation-writer.json.tftpl", WRITER))
+    assert writer == {
+        "WriteSyntheticObjects": {
+            "Sid": "WriteSyntheticObjects",
+            "Effect": "Allow",
+            "Action": "s3:PutObject",
+            "Resource": [f"{EVIDENCE}/*", f"{CUR}/*"],
+        },
+        "EncryptSyntheticEvidence": {
+            "Sid": "EncryptSyntheticEvidence",
+            "Effect": "Allow",
+            "Action": "kms:GenerateDataKey",
+            "Resource": KEY_ARN,
+            "Condition": EVIDENCE_THROUGH_S3,
+        },
+    }
+    assert render("key-validation-writer.json.tftpl", WRITER_KEY_USE) == {
+        "Sid": "ValidationWriterEncryptsEvidence",
+        "Effect": "Allow",
+        "Principal": {"AWS": VALIDATION_WRITER},
+        "Action": "kms:GenerateDataKey",
+        "Resource": "*",
+        "Condition": EVIDENCE_THROUGH_S3,
+    }
+
+
+def test_the_validation_writer_can_upload_a_synthetic_object_to_each_bucket_but_not_read_it() -> (
+    None
+):
+    """A single-part PutObject needs kms:GenerateDataKey for an SSE-KMS bucket, and S3 asks
+    for it with the bucket's ARN as encryption context when Bucket Keys are enabled."""
+    policy = render("validation-writer.json.tftpl", WRITER)
+    key_policy = render("key.json.tftpl", KEY)
+    key_policy["Statement"].append(render("key-validation-writer.json.tftpl", WRITER_KEY_USE))
+    through_s3 = {"kms:ViaService": f"s3.{REGION}.amazonaws.com"}
+    evidence = {**through_s3, "kms:EncryptionContext:aws:s3:arn": EVIDENCE}
+    for bucket in (EVIDENCE, CUR):
+        assert allows(policy, "s3:PutObject", f"{bucket}/sandbox-validation/object", {})
+    assert allows(policy, "kms:GenerateDataKey", KEY_ARN, evidence)
+    assert allows(key_policy, "kms:GenerateDataKey", "*", evidence, principal=VALIDATION_WRITER)
+    without_bucket_key = {
+        **through_s3,
+        "kms:EncryptionContext:aws:s3:arn": f"{EVIDENCE}/sandbox-validation/object",
+    }
+    refused = [
+        (policy, "s3:GetObject", f"{EVIDENCE}/sandbox-validation/object", {}, None),
+        (policy, "s3:DeleteObjectVersion", f"{EVIDENCE}/sandbox-validation/object", {}, None),
+        (policy, "s3:PutBucketPolicy", EVIDENCE, {}, None),
+        (policy, "kms:Decrypt", KEY_ARN, evidence, None),
+        (policy, "kms:GenerateDataKey", KEY_ARN, without_bucket_key, None),
+        (key_policy, "kms:Decrypt", "*", evidence, VALIDATION_WRITER),
+        (key_policy, "kms:GenerateDataKey", "*", without_bucket_key, VALIDATION_WRITER),
+    ]
+    for document, action, resource, context, principal in refused:
+        assert not allows(document, action, resource, context, principal=principal), action
 
 
 # What the S3 reader requests, and what AWS documents each request as needing
@@ -652,3 +801,100 @@ def test_only_the_rule_sends_to_a_queue_it_targets() -> None:
             "Condition": {"Bool": {"aws:SecureTransport": "false"}},
         },
     }
+
+
+# The sandbox validation's budget stop action, and the teardown it must never block
+
+
+SANDBOX = ROOT.parents[1] / "sandbox-validation"
+WORKING_ROLES = ["<deployer-role-name>", "<operator-role-name>", "<validation-writer-role-name>"]
+TEARDOWN_ON_BUCKETS = [
+    ("s3:DeleteObjectVersion", "/*"),
+    ("s3:DeleteObject", "/*"),
+    ("s3:ListBucketVersions", ""),
+    ("s3:DeleteBucketPolicy", ""),
+    ("s3:DeleteBucket", ""),
+]
+TEARDOWN_ON_KEY = ["kms:DescribeKey", "kms:DeleteAlias", "kms:ScheduleKeyDeletion"]
+
+
+def _sandbox(name: str) -> dict[str, Any]:
+    document: dict[str, Any] = json.loads((SANDBOX / name).read_text("utf-8"))
+    return document
+
+
+def _denied(document: dict[str, Any], action: str, resource: str, principal: str) -> bool:
+    """Whether a Deny statement of a bucket or queue policy refuses a request made over TLS.
+    The policies here deny only with these two conditions."""
+    for statement in document["Statement"]:
+        if statement["Effect"] != "Deny":
+            continue
+        if not any(fnmatchcase(action, denied) for denied in _listed(statement["Action"])):
+            continue
+        if not any(fnmatchcase(resource, denied) for denied in _listed(statement["Resource"])):
+            continue
+        condition = statement["Condition"]
+        assert set(condition) <= {"Bool", "ArnNotEquals"}
+        if condition.get("Bool") == {"aws:SecureTransport": "false"}:
+            continue
+        if principal not in condition["ArnNotEquals"]["aws:PrincipalArn"]:
+            return True
+    return False
+
+
+def test_the_budget_stop_action_applies_a_deny_policy_to_the_working_roles_only() -> None:
+    action = _sandbox("budget-action.json")
+    assert action["ActionType"] == "APPLY_IAM_POLICY", "an SCP would also bind the administrator"
+    assert (action["ApprovalModel"], action["NotificationType"]) == ("AUTOMATIC", "ACTUAL")
+    assert action["ActionThreshold"] == {
+        "ActionThresholdValue": 10.0,
+        "ActionThresholdType": "ABSOLUTE_VALUE",
+    }
+    assert action["Definition"] == {
+        "IamActionDefinition": {
+            "PolicyArn": "arn:aws:iam::<sandbox-account-id>:policy/registration-sandbox-validation-stop",
+            "Roles": WORKING_ROLES,
+        }
+    }
+    assert "administrator" not in json.dumps(action["Definition"])
+    (stop,) = statements(_sandbox("stop-policy.json")).values()
+    assert stop == {
+        "Sid": "StopTheSandboxValidation",
+        "Effect": "Deny",
+        "Action": "*",
+        "Resource": "*",
+    }
+
+
+def test_the_sandbox_files_hold_placeholders_and_no_account() -> None:
+    for path in SANDBOX.iterdir():
+        text = path.read_text("utf-8")
+        assert re.search(r"[0-9]{12}", text) is None, path.name
+        assert "@" not in text, path.name
+
+
+@pytest.mark.parametrize(
+    ("template", "bucket", "values"),
+    [
+        ("evidence-bucket.json.tftpl", EVIDENCE, EVIDENCE_VALUES),
+        ("cur-bucket.json.tftpl", CUR, {"account_id": ACCOUNT}),
+    ],
+)
+def test_no_bucket_policy_keeps_the_administrator_from_emptying_and_deleting_its_bucket(
+    template: str, bucket: str, values: dict[str, Any]
+) -> None:
+    policy = render(
+        template, {"bucket_arn": bucket, "protected_by": [ADMINISTRATOR, DEPLOYER], **values}
+    )
+    for action, suffix in TEARDOWN_ON_BUCKETS:
+        assert not _denied(policy, action, bucket + suffix, ADMINISTRATOR), action
+    anyone_else = f"arn:aws:iam::{ACCOUNT}:role/someone-else"
+    assert _denied(policy, "s3:DeleteObjectVersion", f"{bucket}/*", anyone_else)
+
+
+def test_the_key_and_queue_policies_leave_the_teardown_to_the_administrator() -> None:
+    key = render("key.json.tftpl", KEY)
+    for action in TEARDOWN_ON_KEY:
+        assert allows(key, action, "*", {}, principal=ADMINISTRATOR), action
+    queue = render("queue-from-rule.json.tftpl", {"queue_arn": QUEUE, "rule_arn": RULE})
+    assert not _denied(queue, "sqs:DeleteQueue", QUEUE, ADMINISTRATOR)
