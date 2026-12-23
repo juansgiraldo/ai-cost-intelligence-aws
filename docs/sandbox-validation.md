@@ -1,0 +1,160 @@
+# Sandbox Validation Plan
+
+This plan describes one bounded deployment of [Registration Infrastructure](registration-infrastructure.md) to a sandbox account, to show on AWS what the offline checks cannot: that a synthetic object is traced from its upload to the registry row predicted for it, that the key grants are enough and no broader than written, that both dead-letter paths and their alarms behave as described and can be recovered by [Registration Operations](registration-operations.md), and that everything is torn down afterwards. It also fixes, before anything starts, the spend cap, the conditions that stop the run and the teardown.
+
+**Status: a plan for review. Nothing in it has been run, and no AWS account has been contacted.** It is carried out only after it and its spend cap are approved, and every step that contacts AWS is listed in [The Run](#5-the-run).
+
+## Contents
+
+1. [What It Shows, and What It Does Not](#1-what-it-shows-and-what-it-does-not)
+2. [Before Anything Is Created](#2-before-anything-is-created)
+3. [Spend Cap](#3-spend-cap)
+4. [Stop Conditions](#4-stop-conditions)
+5. [The Run](#5-the-run)
+6. [Teardown](#6-teardown)
+7. [Recording the Results](#7-recording-the-results)
+8. [Sources](#8-sources)
+
+## 1. What It Shows, and What It Does Not
+
+It shows, in one account and Region, that the configuration applies as planned; that each synthetic object, uploaded by a dedicated validation role, produces exactly the registry row `scripts/registration_validation.py` predicts, the prediction itself being checked offline against the real registration code; that the registration role reads an evidence object's checksum through the key with the evidence bucket's ARN as encryption context, as S3 Bucket Keys document; that EventBridge delivers to the encrypted queue and, when the main queue refuses it, to the encrypted delivery dead-letter queue; that a notification registration keeps failing on reaches the consumer dead-letter queue after five receives; that both are recovered by the written procedures and registered exactly once; that the operator can invoke the two operator functions and read registrations but cannot invoke registration; and what EventBridge delivers for a key holding a space, a plus sign, parentheses and a non-ASCII letter, which AWS does not document.
+
+It does not show Bedrock's own delivery path, because producing a real invocation log needs a model invocation, which is a paid call outside this plan (an optional step, [O4](#operator-and-optional-checks), describes it for separate approval); real Data Exports deliveries; behaviour at volume, concurrency or timing beyond single objects; or any choice about state storage, which stays local and is deleted with the deployment.
+
+## 2. Before Anything Is Created
+
+**Account and Region.** A sandbox account holding no production data and no other workload, so its bill and its CloudTrail history are this run's alone, in one Region where Lambda offers `python3.11` on arm64.
+
+**Four roles,** created by the account's administrator before the run and named in the inputs. Each step below names the role it uses.
+
+| Role | Used for |
+| --- | --- |
+| Administrator | The key's and buckets' administrator (`administrator_role_arn`); creating the budget; the induced faults; listing object versions; emptying the buckets at teardown. |
+| Deployer | `terraform plan`, `apply` and `destroy` (`deployer_role_arn`). |
+| Operator | Reading registrations, invoking `repair` and `complete-digest`, inspecting and recovering dead letters (`operator_role_arn`). |
+| Validation writer | Uploading the synthetic objects (`validation_writer_role_arn`), and nothing else. The configuration refuses it if it is any of the other three. |
+
+**Inputs, prepared and checked offline:**
+
+- A route configuration for the sandbox: the two bucket names, the sandbox account as owner of both and as the Bedrock route's allowed account, the Bedrock prefix matching `bedrock_log_prefix`, and the CUR route with any payer account, since no real export is read. `scripts/registration_validation.py fixtures` refuses a configuration the fixtures cannot be traced through.
+- The package, built from the commit under validation with that route configuration: `python scripts/build_lambda_package.py --routes ROUTES --output build/`. The manifest's `package_sha256` is recorded, and it must equal the digest the CI job printed for the same commit when the route configuration is the example's, or be rebuilt twice with identical bytes when it is not.
+- A variables file naming the account, Region, buckets, roles, package manifest and route configuration, with `alarm_actions` empty: alarms are read with `aws cloudwatch describe-alarms`, so no notification service is created.
+- The fixtures, written for the hour of the run: `python scripts/registration_validation.py fixtures --routes ROUTES --account ACCOUNT --region REGION --hour YYYY-MM-DDTHH --out fixtures/`. They are five objects: a small Bedrock-shaped log (`evidence-small`), the same under an awkward key (`evidence-awkward-key`), one just over the 64 MiB digest limit (`evidence-large`), a CUR-shaped data file in the CUR bucket (`cur-data`), and an object no route matches (`unrouted`). `plan.json` names each one's bucket, key, SHA-256 and the registration it must produce; a sixth entry, `missing-version`, predicts the registration of a notification for a version the small object's key never had.
+- A results sheet, outside the repository (section 7).
+
+**Approval.** The run starts only when this plan, its variables file, its spend cap and the commit under validation are approved. Nothing above contacts AWS.
+
+## 3. Spend Cap
+
+**Proposed cap: USD 10 for the whole run, including anything that outlives it.** The run is a few hours long and handles six notifications and a few dozen requests, so the expected cost is well under USD 1; the cap leaves room for an error, not for a larger run.
+
+| What is charged | Price, as AWS publishes it | This run |
+| --- | --- | --- |
+| The registration key | USD 1 a month, prorated hourly; nothing while pending deletion | About one day, then scheduled for deletion |
+| Alarms | USD 0.10 per alarm a month, prorated hourly | Four alarms for about one day |
+| Metric-filter metrics | USD 0.30 per custom metric a month, prorated hourly and only for hours with data | A few metrics for a few hours |
+| SQS, Lambda and KMS requests | Free tiers of 1 million SQS requests, 1 million Lambda requests and 400,000 GB-seconds, and 20,000 KMS requests a month | Far below each |
+| S3, DynamoDB, CloudWatch Logs, EventBridge | Not confirmed from AWS's pricing pages for this plan | About 70 MB stored for a day, tens of requests, kilobytes of logs |
+| The table's system backup on deletion | No additional cost, kept 35 days | One |
+| Budgets | Free, and the first two action-enabled budgets free | One |
+
+**How the cap is held.** AWS Budgets is not a hard limit: its data is updated up to three times a day, typically 8–12 hours apart, and AWS states that costs can exceed a threshold before it notifies. So the cap rests first on the run's own bounds, and the budget is a backstop:
+
+- **Bounds.** The workload is fixed by the fixtures; mapping concurrency is 2; no function reserves concurrency; no Bedrock or other model is invoked; nothing is created outside the configuration but the budget and the induced faults' temporary policies.
+- **Time box.** The run and its teardown finish the same working day. If they cannot, the run stops and is torn down anyway (section 6).
+- **Budget.** Before the apply, the administrator creates a monthly cost budget of USD 10 for the sandbox account, with notifications at USD 1 and USD 5 actual and USD 10 forecast, and one automatic action at USD 10 actual that applies a policy denying all actions to the deployer, operator and validation writer roles. The action needs an execution role for AWS Budgets, created with it. Once it fires, the run has stopped, and the administrator, whom it does not deny, carries out the teardown, including the deployer's steps.
+- **Check.** The administrator reads Cost Explorer for the sandbox account the next day and 30 days later, after the key's deletion, and records both amounts.
+
+## 4. Stop Conditions
+
+The run stops, records what it saw, and goes to teardown (section 6) when any of these happens. A stop is not retried in the same run.
+
+- The plan creates, changes or destroys anything other than the configuration's own resources, or an apply after an induced fault changes more than the one resource restored.
+- Any AWS error the step does not predict, in particular an `AccessDenied` in a function log or a CLI answer outside the negative checks.
+- A registry row differs from its prediction in any field, except the one outcome the awkward key is there to discover ([T2](#trace)).
+- A message in either dead-letter queue, or the failed-to-send alarm, outside the step that induces it.
+- A Lambda error metric above zero (the functions answer failures rather than raising, so an error means a refused configuration or batch), or a function log line holding an object key, object bytes or an operator's reason text.
+- A budget notification, or any cost the next day above USD 2.
+- The time box running out, or any doubt that an induced fault has been fully removed.
+
+## 5. The Run
+
+Each step names its role. Values come from the configuration's outputs and from `fixtures/plan.json`; `put-<name>.json` keeps each upload's answer, whose `VersionId` names the version. The commands for reading a registration, invoking an operator function and recovering dead letters are those in [Registration Operations](registration-operations.md).
+
+### Apply
+
+1. **Budget** (administrator), as in section 3.
+2. **Plan** (deployer): `terraform init -backend=false` against the committed lock file, then `terraform plan -var-file=sandbox.tfvars -out=sandbox.plan`. The plan must create exactly the configuration's resources, including the operator access policy and its attachment and the validation writer's policy and attachment, and change nothing else. Its output is kept.
+3. **Apply** (deployer) the saved plan, then confirm without changing anything: `terraform plan` shows no changes; the event source mapping is `Enabled` with `ReportBatchItemFailures`; every alarm is `OK` or `INSUFFICIENT_DATA`; both dead-letter queues are empty.
+
+### Trace
+
+Each upload is a single `PutObject` that sends the fixture's SHA-256 for S3 to check, so S3 records a full-object SHA-256 checksum, and relies on the bucket's default encryption (validation writer):
+
+```sh
+aws s3api put-object --bucket "$BUCKET" --key "$KEY" --body "fixtures/$FILE" \
+  --checksum-sha256 "$CHECKSUM_SHA256" --output json > "put-$NAME.json"
+```
+
+After each upload the operator reads the registration and checks it, which exits 0 only when every compared field matches:
+
+```sh
+python scripts/registration_validation.py key --plan fixtures/plan.json --name "$NAME" --version-id "$VERSION" > key.json
+aws dynamodb get-item --table-name "$TABLE" --consistent-read --key file://key.json --output json > "item-$NAME.json"
+python scripts/registration_validation.py check --plan fixtures/plan.json --name "$NAME" --version-id "$VERSION" --item "item-$NAME.json"
+```
+
+- **T1 `evidence-small`:** `registered`, digest `verified`, S3's SHA-256 recorded and in agreement, the Bedrock route, scope and batch.
+- **T2 `evidence-awkward-key`:** the same, under the awkward key. If the row is instead `unreadable` with `key_not_found`, or no row exists for the key as uploaded, EventBridge delivered the key encoded: the delivered key is recorded from the registration log, and registration must handle it before any deployment that matters. This is the one difference that is recorded rather than stopping the run.
+- **T3 `cur-data`:** `registered` in the CUR bucket, with the configured payer scope and the execution's batch, read without the key.
+- **T4 `unrouted`:** `unrouted` with `no_route`, its digest still verified.
+- **T5 `evidence-large`:** `registered` with its digest `deferred` for `exceeds_digest_limit`; completed in [O1](#operator-and-optional-checks).
+
+### Key
+
+- **K1, checksums under the key.** T1, T2 and T5 already show the registration role reading an evidence object's checksum. CloudTrail's event history, which records KMS calls at no charge for 90 days, must show `GenerateDataKey` or `Decrypt` for the registration role's session through S3 with `aws:s3:arn` equal to the evidence bucket's ARN, and none with an object's ARN. Bucket Keys are cached, so one such event per requester is enough.
+- **K2, the writer's encryption.** The same history shows the validation writer's `GenerateDataKey` with the bucket's ARN as context. The writer's `aws s3api get-object` of `evidence-small` is refused: it can write evidence, never read it.
+- **K3, encrypted queues.** T1 shows EventBridge writing to the encrypted main queue, under a key statement scoped by `aws:SourceAccount`; D2 shows the same for the delivery dead-letter queue.
+- **K4, the operator's table read.** Every `get-item` above shows the operator reading the encrypted table through its key statement.
+
+### Delivery
+
+- **D1, a repeated notification** (operator). Send the reconstructed event for `evidence-small`'s version (`registration_validation.py event --plan fixtures/plan.json --name evidence-small --version-id V`) to the main queue. The registration log answers `already_registered`, the row's `duplicate_notifications` becomes 1, and `check` still passes.
+- **D2, the delivery dead-letter queue** (administrator, then operator). Replace the main queue's policy with one that keeps only its TLS statement, so EventBridge is refused at once; upload a new version of `evidence-small`. Within minutes the event is in the delivery dead-letter queue with `ERROR_CODE` `NO_PERMISSIONS`, its alarm fires, and `InvocationsFailedToBeSentToDlq` stays absent. Record whether the body is the event exactly as the rule delivers it. Restore with `terraform apply`, whose plan must change only the main queue's policy, then recover by [section 5 of the runbook](registration-operations.md#5-delivery-dead-letter-queue) and check the new version's row.
+- **D3, the consumer dead-letter queue** (administrator, then operator). Add to the registration role a separate inline policy, `sandbox-validation-deny-put`, denying `dynamodb:PutItem` on the table; upload a new version of `cur-data`. Registration fails at each receive, and after five, about 90 minutes at the 1,080-second visibility timeout, the message is in the consumer dead-letter queue and its alarm fires. Delete the inline policy, confirm it is gone with `aws iam list-role-policies`, then recover by [section 4 of the runbook](registration-operations.md#4-consumer-dead-letter-queue) and check the row.
+- **D4, a lost event** (administrator, then operator). Replace both the main queue's and the delivery dead-letter queue's policies as in D2 and upload a new version of `unrouted`. The event reaches no queue, and the failed-to-send alarm fires on the rule's metric. Restore with `terraform apply` (two queue policies change), then recover by [section 6 of the runbook](registration-operations.md#6-events-eventbridge-failed-to-send): the administrator lists the bucket's versions, and the operator sends the reconstructed event and checks the row.
+
+### Operator and Optional Checks
+
+- **O1, digest completion** (operator). Invoke `complete-digest` for `evidence-large` with operation id `sandbox-validation-complete-1`. The answer is `completed`, and `check --after-completion` passes. Sending the same request again answers `already_applied`.
+- **O2, repair of a missing version** (operator). Send the reconstructed event for the `missing-version` entry, naming the awkward-key object's version id, which S3 issued but never for this key. Its row is `unreadable` with `version_not_found`, and `check` passes. A repair request with operation id `sandbox-validation-repair-1` answers `read_failed_again` for `version_not_found`. A request without `reason` answers `invalid_request`. The same operation id with another reason answers `operation_id_conflict`. S3 is expected to answer a version id it issued for another key as a missing version. If it refuses the request instead, the notification fails and reaches the consumer dead-letter queue. That is recorded as a finding, and the message is deleted as one that cannot succeed (runbook section 4, step 3).
+- **O3, what the operator cannot do** (operator). Invoking `register`, or `repair` with a version qualifier, is refused with `AccessDenied`. So is `dynamodb:PutItem` on the table.
+- **O4, Bedrock's own delivery (optional, separately approved, not part of this plan's cap).** Enable model invocation logging to the evidence bucket under `bedrock_log_prefix` and make one minimal invocation of the least expensive text model. The resulting log object must register like T1. CloudTrail must show Bedrock's `GenerateDataKey` with the bucket's ARN as context, and no `Decrypt`, which would show a multipart upload the key policy does not grant. This is the only check of the intended delivery path. Without it, the encryption context for Bedrock's writes remains unverified.
+
+## 6. Teardown
+
+Teardown runs at the end of the run, after a stop, or when the time box runs out, whichever comes first, and it is complete only when its last check passes.
+
+1. **Remove what the run added** (administrator). Remove the `sandbox-validation-deny-put` inline policy if it is still present, and any queue policy not yet restored. Confirm with `terraform plan`, which must show no changes.
+2. **Empty both buckets** (administrator). Delete every object version and delete marker, which the bucket policies allow only the administrator and deployer to do, with `aws s3api list-object-versions` and `delete-objects`.
+3. **Lift the table's deletion protection** (deployer): `aws dynamodb update-table --table-name "$TABLE" --no-deletion-protection-enabled`.
+4. **Destroy** (deployer): `terraform destroy -var-file=sandbox.tfvars`, reviewed before it is confirmed. The key is scheduled for deletion after its 30-day window, during which it is not charged and can be recovered. The table leaves a system backup for 35 days at no additional cost. Every other resource is deleted, including the two IAM policies and their attachments.
+5. **Remove the rest** (administrator). Delete the budget and its execution role. Delete or keep the four roles, as the account's owner decides.
+6. **Check** (administrator). `aws resourcegroupstaggingapi get-resources --tag-filters Key=component,Values=raw-object-registration` lists nothing but the key pending deletion. Both buckets are gone, and no log group named for the functions remains. The local state file and saved plan are kept with the results until the key's deletion completes, then deleted.
+
+## 7. Recording the Results
+
+The results sheet records, for each step, its time, the role used, the command's answer or the check's output, and pass, fail or stop. It also records the package digest, the commit, the plan's resource count, the two cost readings and any difference found. The sheet and every saved answer stay outside the repository. They hold account ids, ARNs and bucket names, which are removed from anything published. What the run shows is then written back into the unverified sections of [Registration Infrastructure](registration-infrastructure.md#7-what-remains-unverified), [Registration Operations](registration-operations.md#7-what-remains-unverified) and [Raw Object Registration](raw-object-registration.md), in a reviewed change.
+
+**Files and code:** `scripts/registration_validation.py`, `tests/unit/test_registration_validation.py`; `infra/terraform/registration/` (`validation_writer_role_arn`, `policies/validation-writer.json.tftpl`, `policies/key-validation-writer.json.tftpl`, the `rule_name` and `alarm_names` outputs).
+
+## 8. Sources
+
+Read on 22 and 23 December 2026.
+
+- AWS KMS: [pricing](https://aws.amazon.com/kms/pricing/), [deleting keys](https://docs.aws.amazon.com/kms/latest/developerguide/deleting-keys.html), [logging with CloudTrail](https://docs.aws.amazon.com/kms/latest/developerguide/logging-using-cloudtrail.html).
+- AWS Budgets: [pricing](https://aws.amazon.com/aws-cost-management/aws-budgets/pricing/), [budget actions](https://docs.aws.amazon.com/cost-management/latest/userguide/budgets-controls.html), [managing costs with budgets](https://docs.aws.amazon.com/cost-management/latest/userguide/budgets-managing-costs.html).
+- Amazon CloudWatch, Amazon SQS, AWS Lambda: [CloudWatch pricing](https://aws.amazon.com/cloudwatch/pricing/), [SQS pricing](https://aws.amazon.com/sqs/pricing/), [Lambda pricing](https://aws.amazon.com/lambda/pricing/).
+- AWS CloudTrail: [event history](https://docs.aws.amazon.com/awscloudtrail/latest/userguide/view-cloudtrail-events.html).
+- Amazon S3: [SSE-KMS](https://docs.aws.amazon.com/AmazonS3/latest/userguide/UsingKMSEncryption.html), [S3 Bucket Keys](https://docs.aws.amazon.com/AmazonS3/latest/userguide/bucket-key.html), [EventBridge event structure](https://docs.aws.amazon.com/AmazonS3/latest/userguide/ev-events.html).
+- Amazon DynamoDB: [point-in-time recovery](https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/PointInTimeRecovery_Howitworks.html).
