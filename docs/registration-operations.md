@@ -99,18 +99,22 @@ A message reaches the delivery dead-letter queue when EventBridge could not deli
    The body must be an S3 `Object Created` event for one of the two raw buckets, from the rule the attributes name. One that is not is recorded and deleted as in section 4 and never sent. A body that is, is sent and then deleted only when SQS has confirmed receiving exactly that body:
 
    ```sh
-   if [ -s body.json ] && AWS_CLI_FILE_ENCODING=UTF-8 aws sqs send-message --queue-url "$MAIN_QUEUE" \
-        --message-body file://body.json --output json > sent.json \
-      && [ "$(jq -r '.MD5OfMessageBody' sent.json)" = "$(jq -r '.Messages[0].MD5OfBody' dead-letter.json)" ]
+   digest='select(type == "string" and test("\\A[0-9a-fA-F]{32}\\z")) | ascii_downcase'
+   received="$(jq -r ".Messages[0].MD5OfBody | $digest" dead-letter.json)"
+   handle="$(jq -r '.Messages[0].ReceiptHandle | select(type == "string" and length > 0)' dead-letter.json)"
+   if [ -s body.json ] && [ -n "$received" ] && [ -n "$handle" ] \
+      && AWS_CLI_FILE_ENCODING=UTF-8 aws sqs send-message --queue-url "$MAIN_QUEUE" \
+           --message-body file://body.json --output json > sent.json \
+      && sent="$(jq -r ".MD5OfMessageBody | $digest" sent.json)" \
+      && [ -n "$sent" ] && [ "$sent" = "$received" ]
    then
-     aws sqs delete-message --queue-url "$DELIVERY_DLQ" \
-       --receipt-handle "$(jq -r '.Messages[0].ReceiptHandle' dead-letter.json)"
+     aws sqs delete-message --queue-url "$DELIVERY_DLQ" --receipt-handle "$handle"
    else
-     echo "send not confirmed: the message stays in the delivery dead-letter queue" >&2
+     echo "not confirmed: the message stays in the delivery dead-letter queue" >&2
    fi
    ```
 
-   `jq -j` writes the body without adding a newline, and the file is read as UTF-8, so the bytes sent are the bytes received. The check does not rely on that: SQS answers a send with the MD5 of the body it stored, and the received message carries the MD5 of its own body, so equal digests mean the main queue holds the body unchanged. The delete runs only after a send that exited successfully with matching digests. A send that failed, timed out or answered anything else leaves the original in the delivery dead-letter queue, visible again after five minutes, and the step is repeated for it once the cause is known. If such a send did reach the main queue, the repeat is a duplicate, which registration answers `already_registered`; a lost notification cannot happen this way. The body is never edited: registration reads only the event, and an edited event would record edited facts. Each message is deleted within its five minutes, with the receipt handle of the receive that hid it.
+   Nothing is sent unless the received message has a body, an MD5 digest of it and a receipt handle. Nothing is deleted unless the send exited successfully and SQS answered with a digest equal to the received one. Each digest counts only if it is a string of exactly 32 hexadecimal characters; a missing, `null`, malformed or different digest leaves the message where it is. `jq -j` writes the body without adding a newline, and the file is read as UTF-8, so the bytes sent are the bytes received. The check does not rely on that: SQS answers a send with the MD5 of the body it stored, and the received message carries the MD5 of its own body, so equal digests mean the main queue holds the body unchanged. A send that failed, timed out or answered anything else leaves the original in the delivery dead-letter queue, visible again after five minutes, and the step is repeated for it once the cause is known. If such a send did reach the main queue, the repeat is a duplicate, which registration answers `already_registered`; a lost notification cannot happen this way. The body is never edited: registration reads only the event, and an edited event would record edited facts. Each message is deleted within its five minutes, with the receipt handle of the receive that hid it. `tests/unit/test_registration_runbook.py` runs this block as written, against a stand-in for the AWS CLI.
 4. **Repeat** step 3 until `body.json` is empty.
 5. **Confirm** as in section 4.
 
