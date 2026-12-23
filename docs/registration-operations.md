@@ -17,7 +17,7 @@ This document is the operator's procedure for raw object registration once [Regi
 
 ## 1. The Operator's Access
 
-The operator is a person working through one IAM role, `operator_role_arn`, which the deployment does not create. The configuration attaches one policy to it, `<prefix>-operator-access`, and the key policy lets the role use the registration key through SQS and DynamoDB only. Nothing else in the configuration names the role.
+The operator is a person working through one IAM role, `operator_role_arn`, which the deployment does not create. The configuration attaches one policy to it, `<prefix>-operator-access`. The key policy lets the role use the registration key through SQS and DynamoDB only. KMS documents that a key policy alone grants a role in the key's own account, so the access policy holds no KMS statement. Nothing else in the configuration names the role.
 
 | The operator may | On | Why |
 | --- | --- | --- |
@@ -116,3 +116,4 @@ Read on 22 and 23 December 2026.
 - Amazon EventBridge: [dead-letter queues](https://docs.aws.amazon.com/eventbridge/latest/userguide/eb-rule-dlq.html), [CloudWatch metrics](https://docs.aws.amazon.com/eventbridge/latest/userguide/eb-monitoring.html).
 - AWS Lambda: [resources and conditions for Lambda actions](https://docs.aws.amazon.com/lambda/latest/dg/lambda-api-permissions-ref.html).
 - Amazon DynamoDB: [encryption usage notes](https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/encryption.usagenotes.html).
+- AWS KMS: [controlling access to keys](https://docs.aws.amazon.com/kms/latest/developerguide/control-access.html). Amazon SQS: [key management](https://docs.aws.amazon.com/AWSSimpleQueueService/latest/SQSDeveloperGuide/sqs-key-management.html).
