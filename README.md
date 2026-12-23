@@ -322,7 +322,7 @@ Additional providers, currency conversion and dashboards are future extensions. 
 | [Raw Object Registration](docs/raw-object-registration.md) | Review how evidence files delivered to S3 are to be registered. The logic, its S3 and DynamoDB adapters and the Lambda functions that run them are implemented and tested offline; none of it has been run on AWS. |
 | [Registration Infrastructure](docs/registration-infrastructure.md) | Review the Terraform and deployment package for registration: resources, permissions, encryption, proposed settings and their offline checks. Nothing has been applied or deployed. |
 | [Registration Operations](docs/registration-operations.md) | Read a registration, repair one or complete its digest, and recover notifications from either dead-letter queue. Written, never run. |
-| [Sandbox Validation Plan](docs/sandbox-validation.md) | Review the one bounded deployment proposed to validate registration on AWS: synthetic objects traced to their registry rows, key and delivery checks, spend cap, stop conditions and teardown. Not yet run. |
+| [Sandbox Validation Plan](docs/sandbox-validation.md) | Review the one bounded deployment proposed to validate registration on AWS: synthetic objects traced to their registry rows, key and delivery checks, proposed spend ceiling, stop conditions and teardown. Not yet run. |
 | [Implementation Status](docs/implementation-status.md) | Check what is implemented and tested, what is planned, and which formats are synthetic. |
 | [Changelog](CHANGELOG.md) | Read the release notes. |
 

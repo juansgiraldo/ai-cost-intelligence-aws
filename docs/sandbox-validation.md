@@ -1,14 +1,14 @@
 # Sandbox Validation Plan
 
-This plan describes one bounded deployment of [Registration Infrastructure](registration-infrastructure.md) to a sandbox account, to show on AWS what the offline checks cannot: that a synthetic object is traced from its upload to the registry row predicted for it, that the key grants are enough and no broader than written, that both dead-letter paths and their alarms behave as described and can be recovered by [Registration Operations](registration-operations.md), and that everything is torn down afterwards. It also fixes, before anything starts, the spend cap, the conditions that stop the run and the teardown.
+This plan describes one bounded deployment of [Registration Infrastructure](registration-infrastructure.md) to a sandbox account, to show on AWS what the offline checks cannot: that a synthetic object is traced from its upload to the registry row predicted for it, that the key grants are enough and no broader than written, that both dead-letter paths and their alarms behave as described and can be recovered by [Registration Operations](registration-operations.md), and that everything is torn down afterwards. It also fixes, before anything starts, the proposed spend ceiling, the conditions that stop the run and the teardown, including the teardown after a fault or a partial apply.
 
-**Status: a plan for review. Nothing in it has been run, and no AWS account has been contacted.** It is carried out only after it and its spend cap are approved, and every step that contacts AWS is listed in [The Run](#5-the-run).
+**Status: a plan for review. Nothing in it has been run, and no AWS account has been contacted.** It is carried out only after it and its proposed spend ceiling are approved, and every step that contacts AWS is listed in [The Run](#5-the-run).
 
 ## Contents
 
 1. [What It Shows, and What It Does Not](#1-what-it-shows-and-what-it-does-not)
 2. [Before Anything Is Created](#2-before-anything-is-created)
-3. [Spend Cap](#3-spend-cap)
+3. [Proposed Spend Ceiling](#3-proposed-spend-ceiling)
 4. [Stop Conditions](#4-stop-conditions)
 5. [The Run](#5-the-run)
 6. [Teardown](#6-teardown)
@@ -32,7 +32,9 @@ It does not show Bedrock's own delivery path, because producing a real invocatio
 | Administrator | The key's and buckets' administrator (`administrator_role_arn`); creating the budget and its stop action; the induced faults; listing object versions; **the whole teardown**, in every case. The budget's stop action never names it. |
 | Deployer | `terraform plan` and `apply` (`deployer_role_arn`). |
 | Operator | Reading registrations, invoking `repair` and `complete-digest`, inspecting and recovering dead letters (`operator_role_arn`). |
-| Validation writer | Uploading the synthetic objects (`validation_writer_role_arn`), and nothing else. The configuration refuses it if it is any of the other three. |
+| Validation writer | Uploading the synthetic objects (`validation_writer_role_arn`), and nothing else. |
+
+The four must be four different roles of the sandbox account. IAM keeps a role's name unique in an account whatever its path, so two ARNs with the same name under different paths are one role. The configuration resolves each role ARN, path or not, to its name and refuses a plan in which any two coincide, and the budget-action command below refuses the same.
 
 **Inputs, prepared and checked offline:**
 
@@ -42,9 +44,9 @@ It does not show Bedrock's own delivery path, because producing a real invocatio
 - The fixtures, written for the hour of the run: `python scripts/registration_validation.py fixtures --routes ROUTES --account ACCOUNT --region REGION --hour YYYY-MM-DDTHH --out fixtures/`. They are five objects: a small Bedrock-shaped log (`evidence-small`), the same under an awkward key (`evidence-awkward-key`), one just over the 64 MiB digest limit (`evidence-large`), a CUR-shaped data file in the CUR bucket (`cur-data`), and an object no route matches (`unrouted`). `plan.json` names each one's bucket, key, SHA-256 and the registration it must produce; a sixth entry, `missing-version`, predicts the registration of a notification for a version the small object's key never had.
 - A results sheet, outside the repository (section 7).
 
-**Approval.** The run starts only when this plan, its variables file, its spend cap and the commit under validation are approved. Nothing above contacts AWS.
+**Approval.** The run starts only when this plan, its variables file, its spend ceiling and the commit under validation are approved. Nothing above contacts AWS.
 
-## 3. Spend Cap
+## 3. Proposed Spend Ceiling
 
 **Proposed ceiling: USD 10 for the whole run, including anything that outlives it, for approval with the plan.** The ceiling leaves room for an error, not for a larger run.
 
@@ -71,21 +73,32 @@ It does not show Bedrock's own delivery path, because producing a real invocatio
 
 S3, DynamoDB and CloudWatch Logs storage for 67 MB, a few items and kilobytes of logs are not priced here, and neither are EventBridge's S3 events. They are small at this volume, and the ceiling covers them. The event source mapping polls the main queue for as long as it exists, at a rate AWS does not state. The run measures it, as the main queue's `NumberOfEmptyReceives`, and it stays within SQS's free tier unless it runs to many thousands of requests an hour.
 
-**How the cap is held.** AWS Budgets is not a hard limit: its data is updated up to three times a day, typically 8–12 hours apart, and AWS states that costs can exceed a threshold before it notifies. So the cap rests first on the run's own bounds, and the budget is a backstop:
+**How the ceiling is held.** AWS Budgets is not a hard limit: its data is updated up to three times a day, typically 8–12 hours apart, and AWS states that costs can exceed a threshold before it notifies. So the ceiling rests first on the run's own bounds, and the budget is only a backstop:
 
 - **Bounds.** The fixed workload above. The ceiling relies on this first.
 - **Time box.** The run and its teardown finish the same working day. If they cannot, the run stops and is torn down anyway (section 6).
-- **Budget, a backstop.** Before the apply, the administrator creates a monthly cost budget of USD 10 for the sandbox account, with notifications at USD 1 and USD 5 actual and USD 10 forecast. With it goes one stop action, defined in `infra/sandbox-validation/budget-action.json`. At USD 10 actual it automatically applies `stop-policy.json`, a policy denying every action, to the deployer, operator and validation writer roles by name. The action type is `APPLY_IAM_POLICY`, never `APPLY_SCP_POLICY`, which would bind every principal in the account, the administrator included. The action needs an execution role for AWS Budgets, created with it.
-- **The stop action cannot block the cleanup.** Teardown is the administrator's alone (section 6), and the stop action never names the administrator. Offline tests check both files: the action is `APPLY_IAM_POLICY`, automatic and on actual cost, and names exactly the three working roles. They also check that no bucket, key or queue policy refuses the administrator an action the teardown takes. The administrator's own IAM permissions are outside this configuration. So before the apply, `aws iam simulate-principal-policy` must confirm that the administrator is allowed every teardown action: emptying and deleting the buckets, lifting the table's deletion protection, `terraform destroy`, and scheduling the key's deletion.
+- **Budget, a backstop.** Before the apply, the administrator creates a monthly cost budget of USD 10 for the sandbox account, with notifications at USD 1 and USD 5 actual and USD 10 forecast. With it goes one stop action. At USD 10 actual it automatically applies `stop-policy.json`, a policy denying every action, to the deployer, operator and validation writer roles by name. The action type is `APPLY_IAM_POLICY`, never `APPLY_SCP_POLICY`, which would bind every principal in the account, the administrator included. The action needs an execution role for AWS Budgets, created with it. Because budget data can lag by hours, the action may fire only after the run is over; it bounds a forgotten teardown, not the run.
+- **The stop action cannot block the cleanup.** Teardown is the administrator's alone (section 6), and the stop action names only the three working roles. It is rendered from the run's actual role ARNs, never filled in by hand:
+
+  ```sh
+  python scripts/registration_validation.py budget-action --account ACCOUNT \
+    --administrator-role-arn ARN --deployer-role-arn ARN --operator-role-arn ARN \
+    --validation-writer-role-arn ARN --execution-role-arn ARN \
+    --notification-address ADDRESS > budget-action.json
+  ```
+
+  The command accepts only roles of the sandbox account, with or without an IAM path, and resolves each ARN to the role name the action takes, since IAM attaches a policy to a role by its name alone. It refuses the action if any two of the administrator, deployer, operator, validation writer and execution role are the same role, by ARN or by name under another path, and it checks that the rendered roles are exactly the three working roles and not the administrator. The configuration refuses the same overlaps among its four role inputs before any plan. Offline tests check the template (`APPLY_IAM_POLICY`, automatic, on actual cost, exactly the three working roles), the rendering for role ARNs with paths, the refusal of an administrator equal to each working role, and that no bucket, key or queue policy refuses the administrator an action the teardown takes. AWS documents the action's roles as role names; that a fired action reaches a role with a path is not shown, because the run does not intend to fire it.
+- **Preflight.** The administrator's own IAM permissions are outside this configuration. So before the apply, `aws iam simulate-principal-policy` for the administrator role must allow every action section 6 takes, by either of its paths: emptying and deleting the buckets, lifting the table's deletion protection and deleting it, deleting the event source mapping, the rule and its target, the functions, log groups, alarms and queues, detaching and deleting the two IAM policies, deleting the two function roles and their inline policies, deleting the key's alias and scheduling the key's deletion, and running `terraform destroy`. A denied action is a stop before anything is created.
 - **Check.** The administrator reads Cost Explorer for the sandbox account the next day and 30 days later, after the key's deletion, and records both amounts.
 
 ## 4. Stop Conditions
 
 The run stops, records what it saw, and goes to teardown (section 6) when any of these happens. A stop is not retried in the same run.
 
-- The plan creates, changes or destroys anything other than the configuration's own resources, or an apply after an induced fault changes more than the one resource restored.
+- A plan that would do anything other than what its step allows. The initial plan (Apply, step 2) creates exactly the configuration's resources and changes or destroys nothing. D2's restoring plan updates in place exactly one resource, the main queue's policy, `aws_sqs_queue_policy.from_rule["main"]`. D4's updates in place exactly two, `aws_sqs_queue_policy.from_rule["main"]` and `aws_sqs_queue_policy.from_rule["delivery"]`. D3 changes nothing in Terraform: its inline policy is outside the configuration and is removed with IAM's own command. Every other plan during the run shows no changes. Each restoring plan is saved, compared with this list, and only then applied.
+- An apply that fails or stops part-way. What it created is torn down from where it stopped (section 6); it is not repaired or completed.
 - Any AWS error the step does not predict, in particular an `AccessDenied` in a function log or a CLI answer outside the negative checks.
-- A registry row differs from its prediction in any field, except the one outcome the awkward key is there to discover ([T2](#trace)).
+- A registry row differs from its prediction in any field, except T2's, which is recorded as delivered unchanged, delivered encoded or inconclusive ([T2](#trace)).
 - A message in either dead-letter queue, or the failed-to-send alarm, outside the step that induces it.
 - A Lambda error metric above zero (the functions answer failures rather than raising, so an error means a refused configuration or batch), or a function log line holding an object key, object bytes or an operator's reason text.
 - A budget notification, or any cost the next day above USD 2.
@@ -119,7 +132,10 @@ python scripts/registration_validation.py check --plan fixtures/plan.json --name
 ```
 
 - **T1 `evidence-small`:** `registered`, digest `verified`, S3's SHA-256 recorded and in agreement, the Bedrock route, scope and batch.
-- **T2 `evidence-awkward-key`:** the same, under the awkward key. If the row is instead `unreadable` with `key_not_found`, or no row exists for the key as uploaded, EventBridge delivered the key encoded: the delivered key is recorded from the registration log, and registration must handle it before any deployment that matters. This is the one difference that is recorded rather than stopping the run.
+- **T2 `evidence-awkward-key`:** the same, under the awkward key, if EventBridge delivers the key as uploaded. What it delivers is observed in the registry, never in a log: the registration log names each message's `object_id`, outcome and reason but no key, and the run adds no logging that would.
+  - **Delivered unchanged:** the row under the predicted `object_id` exists and `check` passes.
+  - **Delivered encoded:** no row exists under the predicted `object_id`. The administrator reads the registration log lines written from the upload to two minutes after it, `aws logs filter-log-events --log-group-name "/aws/lambda/$PREFIX-register" --start-time MS --end-time MS`, which in a run with one upload at a time hold this notification's line. The operator reads the row under the `object_id` that line names. When that row's `bucket` is the evidence bucket and its `version_id` is the upload's `VersionId`, its `key` attribute is the key EventBridge delivered, and its outcome, `unreadable` with `key_not_found` or otherwise, shows what registration made of it. The delivered key is written only to the results sheet, outside the repository, and registration must handle it before any deployment that matters.
+  - **Inconclusive:** no line in that window names an `object_id`, or the row it names has another bucket or version id. Nothing is concluded about the encoding, and the result is recorded as inconclusive.
 - **T3 `cur-data`:** `registered` in the CUR bucket, with the configured payer scope and the execution's batch, read without the key.
 - **T4 `unrouted`:** `unrouted` with `no_route`, its digest still verified.
 - **T5 `evidence-large`:** `registered` with its digest `deferred` for `exceeds_digest_limit`; completed in [O1](#operator-checks).
@@ -135,14 +151,14 @@ python scripts/registration_validation.py check --plan fixtures/plan.json --name
 ### Delivery
 
 - **D1, a repeated notification** (operator). Send the reconstructed event for `evidence-small`'s version (`registration_validation.py event --plan fixtures/plan.json --name evidence-small --version-id V`) to the main queue. The registration log answers `already_registered`, the row's `duplicate_notifications` becomes 1, and `check` still passes.
-- **D2, the delivery dead-letter queue** (administrator, then operator). Replace the main queue's policy with one that keeps only its TLS statement, so EventBridge is refused at once; upload a new version of `evidence-small`. Within minutes the event is in the delivery dead-letter queue with `ERROR_CODE` `NO_PERMISSIONS`, its alarm fires, and `InvocationsFailedToBeSentToDlq` stays absent. Record whether the body is the event exactly as the rule delivers it. Restore with `terraform apply`, whose plan must change only the main queue's policy, then recover by [section 5 of the runbook](registration-operations.md#5-delivery-dead-letter-queue) and check the new version's row.
+- **D2, the delivery dead-letter queue** (administrator, then operator). Replace the main queue's policy with one that keeps only its TLS statement, so EventBridge is refused at once; upload a new version of `evidence-small`. Within minutes the event is in the delivery dead-letter queue with `ERROR_CODE` `NO_PERMISSIONS`, its alarm fires, and `InvocationsFailedToBeSentToDlq` stays absent. Record whether the body is the event exactly as the rule delivers it. Restore (deployer) by saving a plan, `terraform plan -var-file=sandbox.tfvars -out=restore.plan`, which must update exactly `aws_sqs_queue_policy.from_rule["main"]` (section 4), and applying that saved plan; then recover by [section 5 of the runbook](registration-operations.md#5-delivery-dead-letter-queue) and check the new version's row.
 - **D3, the consumer dead-letter queue** (administrator, then operator). Add to the registration role a separate inline policy, `sandbox-validation-deny-put`, denying `dynamodb:PutItem` on the table; upload a new version of `cur-data`. Registration fails at each receive, and after five, about 90 minutes at the 1,080-second visibility timeout, the message is in the consumer dead-letter queue and its alarm fires. Delete the inline policy, confirm it is gone with `aws iam list-role-policies`, then recover by [section 4 of the runbook](registration-operations.md#4-consumer-dead-letter-queue) and check the row.
-- **D4, a lost event** (administrator, then operator). Replace both the main queue's and the delivery dead-letter queue's policies as in D2 and upload a new version of `unrouted`. The event reaches no queue, and the failed-to-send alarm fires on the rule's metric. Restore with `terraform apply` (two queue policies change), then recover by [section 6 of the runbook](registration-operations.md#6-events-eventbridge-failed-to-send): the administrator lists the bucket's versions, and the operator sends the reconstructed event and checks the row.
+- **D4, a lost event** (administrator, then operator). Replace both the main queue's and the delivery dead-letter queue's policies as in D2 and upload a new version of `unrouted`. The event reaches no queue, and the failed-to-send alarm fires on the rule's metric. Restore (deployer) as in D2, with a saved plan that must update exactly `aws_sqs_queue_policy.from_rule["main"]` and `aws_sqs_queue_policy.from_rule["delivery"]`; then recover by [section 6 of the runbook](registration-operations.md#6-events-eventbridge-failed-to-send): the administrator lists the bucket's versions, and the operator sends the reconstructed event and checks the row.
 
 ### Operator Checks
 
-- **O1, digest completion** (operator). Invoke `complete-digest` for `evidence-large` with operation id `sandbox-validation-complete-1`. The answer is `completed`, and `check --after-completion` passes. Sending the same request again answers `already_applied`.
-- **O2, repair of a missing version** (operator). Send the reconstructed event for the `missing-version` entry, naming the awkward-key object's version id, which S3 issued but never for this key. Its row is `unreadable` with `version_not_found`, and `check` passes. A repair request with operation id `sandbox-validation-repair-1` answers `read_failed_again` for `version_not_found`. A request without `reason` answers `invalid_request`. The same operation id with another reason answers `operation_id_conflict`. S3 is expected to answer a version id it issued for another key as a missing version. If it refuses the request instead, the notification fails and reaches the consumer dead-letter queue. That is recorded as a finding, and the message is deleted as one that cannot succeed (runbook section 4, step 3).
+- **O1, digest completion** (operator). Invoke `complete-digest` for `evidence-large` with operation id `sandbox-validation-complete-1`. The answer is `completed`, and `check --after-completion` passes. Sending the same request again answers `already_applied`. Then a `repair` request for the same object, under the same operation id and with a reason, answers `refused` with `operation_id_conflict`: the id now names an applied digest completion, so it cannot also name a repair. The row is unchanged, and `check --after-completion` still passes.
+- **O2, repair of a missing version** (operator). Send the reconstructed event for the `missing-version` entry, naming the awkward-key object's version id, which S3 issued but never for this key. Its row is `unreadable` with `version_not_found`, and `check` passes. A repair request with operation id `sandbox-validation-repair-1` and a reason answers `read_failed_again` for `version_not_found` and writes nothing: the row is unchanged and its `repairs` stays empty, because only an applied operation is recorded under its id. So the same operation id with another reason is not a conflict. The repair runs again, answers `read_failed_again` for `version_not_found` again, and the row is still unchanged. A request without `reason` answers `invalid_request`. S3 is expected to answer a version id it issued for another key as a missing version. If it refuses the request instead, the notification fails and reaches the consumer dead-letter queue. That is recorded as a finding, and the message is deleted as one that cannot succeed (runbook section 4, step 3).
 - **O3, what the operator cannot do** (operator). Invoking `register`, or `repair` with a version qualifier, is refused with `AccessDenied`. So is `dynamodb:PutItem` on the table.
 ### A Separate Test of Bedrock's Delivery
 
@@ -150,14 +166,30 @@ This test is not part of this run, its ceiling or its approval. It needs a paid 
 
 ## 6. Teardown
 
-Teardown runs at the end of the run, after a stop, or when the time box runs out, whichever comes first. It is complete only when its last check passes. The administrator carries out every step, with the deployer's state file and variables, so a fired budget stop action, which denies only the three working roles, never blocks it.
+Teardown runs at the end of the run, after a stop, after an apply that failed part-way, or when the time box runs out, whichever comes first. It is complete only when its last check passes. The administrator carries out every step, with the deployer's state file and variables, so a fired budget stop action, which denies only the three working roles, never blocks it. It starts from whatever exists: nothing is restored first, no induced fault needs undoing beyond step 1, and no plan has to show no changes.
 
-1. **Remove what the run added** (administrator). Remove the `sandbox-validation-deny-put` inline policy if it is still present, and any queue policy not yet restored. Confirm with `terraform plan`, which must show no changes.
-2. **Empty both buckets** (administrator). Delete every object version and delete marker, which the bucket policies allow only the administrator and deployer to do, with `aws s3api list-object-versions` and `delete-objects`.
-3. **Lift the table's deletion protection** (administrator): `aws dynamodb update-table --table-name "$TABLE" --no-deletion-protection-enabled`.
-4. **Destroy** (administrator): `terraform destroy -var-file=sandbox.tfvars`, reviewed before it is confirmed. The key is scheduled for deletion after its 30-day window, during which it is not charged and can be recovered. The table leaves a system backup for 35 days at no additional cost. Every other resource is deleted, including the two IAM policies and their attachments.
+1. **Remove what Terraform does not know** (administrator). Delete the `sandbox-validation-deny-put` inline policy from the registration role if it is present, since IAM refuses to delete a role that still has one. A queue policy replaced in D2 or D4 is not restored: it is deleted with its queue.
+2. **Empty both buckets** (administrator). Delete every object version and delete marker, which the bucket policies allow only the administrator and deployer to do, with `aws s3api list-object-versions` and `delete-objects`. A bucket that was never created is recorded as absent.
+3. **Lift the table's deletion protection** (administrator), if the table exists: `aws dynamodb update-table --table-name "$TABLE" --no-deletion-protection-enabled`.
+4. **Destroy** (administrator): `terraform destroy -var-file=sandbox.tfvars`, from the state file as the run or the failed apply left it. It destroys what the state records and needs no resource to match the configuration first. Its plan is reviewed before it is confirmed and must only destroy. If there is no state file, the destroy cannot be planned, or it fails twice on the same resource, the administrator deletes what remains by name, below, and the state file is kept with the results as a record only.
 5. **Remove the rest** (administrator). Delete the budget, its stop action, the stop policy and the action's execution role. Delete or keep the four roles, as the account's owner decides.
-6. **Check** (administrator). `aws resourcegroupstaggingapi get-resources --tag-filters Key=component,Values=raw-object-registration` lists nothing but the key pending deletion. Both buckets are gone, and no log group named for the functions remains. The local state file and saved plan are kept with the results until the key's deletion completes, then deleted.
+6. **Check** (administrator). `aws resourcegroupstaggingapi get-resources --tag-filters Key=component,Values=raw-object-registration` lists nothing but the key pending deletion. Both buckets are gone, and no log group named for the functions remains. The local state file and saved plans are kept with the results until the key's deletion completes, then deleted.
+
+**Deleting by name.** Every name derives from `name_prefix` and the two bucket names in the variables file, so what exists is found without the state. The deletions run in this order, each whether or not its resource is found; a resource not found is recorded as absent and is not a stop.
+
+| Resource | Found by | Deleted with |
+| --- | --- | --- |
+| Event source mapping | `aws lambda list-event-source-mappings --function-name "$PREFIX-register"` | `aws lambda delete-event-source-mapping --uuid`, for each |
+| Rule and its target | `aws events list-targets-by-rule --rule "$PREFIX-object-created"` | `aws events remove-targets` with each target id, then `delete-rule` |
+| Functions | `$PREFIX-register`, `$PREFIX-repair`, `$PREFIX-complete-digest` | `aws lambda delete-function` |
+| Log groups, with their metric filters | `/aws/lambda/` followed by each function's name | `aws logs delete-log-group` |
+| Alarms | `aws cloudwatch describe-alarms --alarm-name-prefix "$PREFIX-"` | `aws cloudwatch delete-alarms` |
+| Queues | `$PREFIX-notifications`, `$PREFIX-notifications-dlq`, `$PREFIX-delivery-dlq`, with `aws sqs get-queue-url` | `aws sqs delete-queue` |
+| Attached policies | `$PREFIX-operator-access`, `$PREFIX-validation-writer`, with `aws iam list-entities-for-policy` | `detach-role-policy` from each role, then `delete-policy` |
+| Function roles | `$PREFIX-register` with inline policy `registration`, `$PREFIX-operator` with inline policy `operator` | `aws iam delete-role-policy`, then `delete-role` |
+| Buckets | the two bucket names | emptied as in step 2, then `aws s3api delete-bucket` |
+| Table | `$PREFIX-raw-objects` | step 3, then `aws dynamodb delete-table` |
+| Key | `aws kms describe-key --key-id "alias/$PREFIX"`, or without the alias the tag search of step 6; its key id recorded first | `aws kms delete-alias`, then `schedule-key-deletion --pending-window-in-days 30` |
 
 ## 7. Recording the Results
 
