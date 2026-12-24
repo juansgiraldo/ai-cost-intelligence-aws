@@ -69,7 +69,9 @@ module = [
     "ai_cost_intelligence.storage",
     "ai_cost_intelligence.storage.*",
     "ai_cost_intelligence.entrypoints",
-    "ai_cost_intelligence.entrypoints.*"
+    "ai_cost_intelligence.entrypoints.*",
+    "ai_cost_intelligence.processing",
+    "ai_cost_intelligence.processing.*"
 ]
 disallow_any_generics = true
 disallow_subclassing_any = true
