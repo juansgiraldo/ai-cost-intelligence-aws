@@ -23,7 +23,8 @@ STORAGE_WITHOUT_SDK = -m ai_cost_intelligence.storage \
 	-m ai_cost_intelligence.storage.s3 -m ai_cost_intelligence.storage.timing
 
 typecheck:
-	python -m mypy -p ai_cost_intelligence.ingestion $(STORAGE_WITHOUT_SDK)
+	python -m mypy -p ai_cost_intelligence.ingestion -p ai_cost_intelligence.processing \
+		$(STORAGE_WITHOUT_SDK)
 
 typecheck-aws:
 	python -m mypy -p ai_cost_intelligence.ingestion -p ai_cost_intelligence.storage \

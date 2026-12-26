@@ -24,7 +24,14 @@ Registration in `ingestion` stands apart from the rest. It imports only the stan
 the stable identity in `normalization.identity` and the source declarations in
 `scenario.declarations`, reaches no network library, and loads no socket when imported: its
 storage and object reads come through protocols that tests fill with in-memory stand-ins.
-Nothing else in the package imports it, except `storage` and the Lambda entry points.
+Nothing else in the package imports it, except `storage`, the Lambda entry points and
+`processing`.
+
+Batch processing in `processing` judges registrations; it never registers. It imports only
+the standard library, `ingestion` and the CUR delivery parser, whose manifest reader it
+shares. It reaches no higher layer and no network library, apart from the text-only
+`urllib.parse` that the parsers package brings, loads no socket when imported, and nothing
+else in the package imports it.
 
 The AWS adapters in `storage` implement those protocols for S3 and DynamoDB. They import
 only `ingestion` and the standard library, and reach their clients through the methods
@@ -93,6 +100,13 @@ INGESTION_DEPENDENCIES = frozenset(
     [f"{PACKAGE}.normalization.identity", f"{PACKAGE}.scenario.declarations"]
 )
 """The modules outside `ingestion` that it may import, besides their enclosing packages."""
+PROCESSING = "processing"
+PROCESSING_DEPENDENCIES = frozenset([f"{PACKAGE}.normalization.parsers.cur_delivery"])
+"""The modules outside `processing` and `ingestion` that it may import, besides their
+enclosing packages."""
+TEXT_ONLY_MODULES = frozenset(["urllib.parse"])
+"""Modules of a network package that only split and quote text. Importing the CUR delivery
+parser runs the parsers package, whose LiteLLM payload parser reads URLs with one."""
 
 
 def _third_party(path: Path) -> list[str]:
@@ -475,9 +489,85 @@ def test_nothing_else_in_the_package_imports_registration() -> None:
         f"{module} imports {imported}"
         for path in SOURCE.rglob("*.py")
         if (module := _module_name(path)).split(".")[1:2]
-        not in ([INGESTION], [STORAGE], [ENTRYPOINTS])
+        not in ([INGESTION], [STORAGE], [ENTRYPOINTS], [PROCESSING])
         for imported in _imports(module, path)
         if imported.split(".")[1:2] == [INGESTION]
+    )
+    assert not importers, "\n".join(importers)
+
+
+def _processing_modules() -> list[Path]:
+    return sorted((SOURCE / PROCESSING).rglob("*.py"))
+
+
+def test_processing_imports_only_registration_and_the_cur_delivery_parser() -> None:
+    assert SOURCE / PROCESSING / "readiness.py" in _processing_modules()
+    allowed = PROCESSING_DEPENDENCIES | {
+        prefix
+        for name in PROCESSING_DEPENDENCIES
+        for prefix in (".".join(name.split(".")[:end]) for end in range(2, name.count(".") + 1))
+    }
+    found = sorted(
+        f"{_module_name(path)} imports {imported}"
+        for path in _processing_modules()
+        for imported in _imports(_module_name(path), path)
+        if imported.split(".")[1:2] not in ([PROCESSING], [INGESTION]) and imported not in allowed
+    )
+    assert not found, "\n".join(found)
+    assert not [f"{path.name}: {n}" for path in _processing_modules() for n in _third_party(path)]
+
+
+def test_processing_reaches_no_higher_layer_and_no_network_library() -> None:
+    reached = _reachable({_module_name(path) for path in _processing_modules()})
+    assert f"{PACKAGE}.normalization.parsers.cur_delivery" in reached
+    higher = sorted(
+        module
+        for module in reached
+        if module.split(".")[1] in (*HIGHER_LAYERS, STORAGE, ENTRYPOINTS)
+    )
+    assert not higher, "\n".join(_chain(reached, module) for module in higher)
+    found = []
+    for module in sorted(reached):
+        path = _module_path(module)
+        assert path is not None, module
+        for node in ast.walk(ast.parse(path.read_text("utf-8"), filename=str(path))):
+            if isinstance(node, ast.Import):
+                names = [alias.name for alias in node.names]
+            elif isinstance(node, ast.ImportFrom) and not node.level and node.module:
+                names = [node.module]
+            else:
+                continue
+            found += [
+                f"{module}: {n}"
+                for n in names
+                if n.split(".")[0] in NETWORK_MODULES and n not in TEXT_ONLY_MODULES
+            ]
+    assert not found, "\n".join(found)
+
+
+def test_importing_processing_loads_no_socket() -> None:
+    modules = [_module_name(path) for path in _processing_modules()]
+    script = "\n".join(
+        [
+            "import importlib, sys",
+            *(f"importlib.import_module({name!r})" for name in modules),
+            "print('\\n'.join(sorted(m for m in sys.modules if m in ('socket', 'ssl'))))",
+        ]
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", script], capture_output=True, text=True, check=False
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == ""
+
+
+def test_nothing_else_in_the_package_imports_processing() -> None:
+    importers = sorted(
+        f"{module} imports {imported}"
+        for path in SOURCE.rglob("*.py")
+        if (module := _module_name(path)).split(".")[1:2] != [PROCESSING]
+        for imported in _imports(module, path)
+        if imported.split(".")[1:2] == [PROCESSING]
     )
     assert not importers, "\n".join(importers)
 

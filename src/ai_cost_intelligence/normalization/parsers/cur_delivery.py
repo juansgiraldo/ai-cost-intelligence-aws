@@ -173,7 +173,9 @@ def uri_partition(uri: str) -> str | None:
 
 
 @dataclass(frozen=True)
-class _Manifest:
+class DeliveryManifest:
+    """The fields of an execution's Manifest.json that this profile reads."""
+
     execution_id: str
     export_arn: str | None
     columns: tuple[str, ...]
@@ -181,31 +183,36 @@ class _Manifest:
     row_count: int
 
 
-class _ManifestUnreadable(Exception):
+class DeliveryManifestUnreadable(Exception):
+    """The manifest cannot be read. `field` names the field at fault, or is None when the
+    document as a whole cannot be read."""
+
     def __init__(self, field: str | None, detail: str) -> None:
         super().__init__(detail)
         self.field = field
         self.detail = detail
 
 
-def _read_manifest(data: bytes) -> _Manifest:
+def read_delivery_manifest(data: bytes) -> DeliveryManifest:
     """The fields of a Manifest.json this profile reads. Other fields are ignored."""
     try:
         value = parse_json(data.decode("utf-8"))
     except UnicodeDecodeError:
-        raise _ManifestUnreadable(None, "the manifest is not valid UTF-8") from None
+        raise DeliveryManifestUnreadable(None, "the manifest is not valid UTF-8") from None
     except ValueError as error:
-        raise _ManifestUnreadable(None, f"the manifest is not valid JSON: {error}") from None
+        raise DeliveryManifestUnreadable(None, f"the manifest is not valid JSON: {error}") from None
     if not isinstance(value, dict):
-        raise _ManifestUnreadable(None, "the manifest is not a JSON object")
+        raise DeliveryManifestUnreadable(None, "the manifest is not a JSON object")
 
     def string(name: str, item: object) -> str:
         if not isinstance(item, str) or not item.strip() or item != item.strip():
-            raise _ManifestUnreadable(name, "must be a non-empty string without surrounding space")
+            raise DeliveryManifestUnreadable(
+                name, "must be a non-empty string without surrounding space"
+            )
         return item
 
     if "executionId" not in value:
-        raise _ManifestUnreadable("executionId", "is required")
+        raise DeliveryManifestUnreadable("executionId", "is required")
     execution_id = string("executionId", value["executionId"])
 
     export_arn = value.get("exportArn")
@@ -214,24 +221,26 @@ def _read_manifest(data: bytes) -> _Manifest:
 
     columns = value.get("columns")
     if not isinstance(columns, list) or not columns:
-        raise _ManifestUnreadable("columns", "must be a non-empty list")
+        raise DeliveryManifestUnreadable("columns", "must be a non-empty list")
     names = []
     for index, column in enumerate(columns):
         if not isinstance(column, dict) or "name" not in column:
-            raise _ManifestUnreadable(f"columns[{index}]", "must be an object with a name")
+            raise DeliveryManifestUnreadable(f"columns[{index}]", "must be an object with a name")
         names.append(string(f"columns[{index}].name", column["name"]))
 
     data_files = value.get("dataFiles")
     if not isinstance(data_files, list):
-        raise _ManifestUnreadable("dataFiles", "must be a list")
+        raise DeliveryManifestUnreadable("dataFiles", "must be a list")
     uris = [string(f"dataFiles[{index}]", uri) for index, uri in enumerate(data_files)]
 
     info = value.get("additionalInfo")
     row_count = info.get("rowCount") if isinstance(info, dict) else None
     if type(row_count) is not int or row_count < 0:
-        raise _ManifestUnreadable("additionalInfo.rowCount", "must be a non-negative integer")
+        raise DeliveryManifestUnreadable(
+            "additionalInfo.rowCount", "must be a non-negative integer"
+        )
 
-    return _Manifest(
+    return DeliveryManifest(
         execution_id=execution_id,
         export_arn=export_arn,
         columns=tuple(names),
@@ -332,8 +341,8 @@ class _Execution:
             self.reject((0, next(steps), 0), at_manifest, reason, field, detail)
 
         try:
-            manifest = _read_manifest(manifest_bytes)
-        except _ManifestUnreadable as error:
+            manifest = read_delivery_manifest(manifest_bytes)
+        except DeliveryManifestUnreadable as error:
             manifest_problem(
                 RejectionReason.INVALID_DELIVERY_MANIFEST,
                 error.field,
